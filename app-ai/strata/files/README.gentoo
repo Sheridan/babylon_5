@@ -12,6 +12,18 @@ Layout
                            - engine component folder (USE=cuda/hip):
                              the engine binary, BUILD.json and, with
                              USE=vision, the picture reader
+* /usr/bin/strata-{list-available,download-model,list-installed,
+                   models-inspect,rm-model}
+                           - the host-facing model tools (see Models below)
+* /usr/lib/strata/engine-register
+                           - strata@.service's ExecStartPre: registers the
+                             component folder above for the service user
+* /usr/lib/strata/strata-catalog
+                           - the catalog reader those tools ask questions to
+                             (administrators do not run it directly)
+* /etc/strata/instances.d/model-instance.conf
+                           - the default env file instance copies come from
+                             (Configuration updates below)
 
 Engine registration (USE=cuda or USE=hip)
 -----------------------------------------
@@ -50,52 +62,75 @@ reader is looked up next to the engine, not on PATH).
 
 Server service (systemd)
 ------------------------
-The package installs strata.service and creates the system user strata (via
-acct-user/strata); it does not enable the service, because a web server
-starting on every boot must be an explicit decision:
+The package installs the unit template strata@.service and creates the
+system user strata (via acct-user/strata). The template has no [Install]
+section and the merge enables and starts nothing: a web server listening on
+this machine must be an explicit decision, and serving a model is three
+steps:
 
-    systemctl enable --now strata
+    strata-list-available                    # which pairs exist, their sizes
+    strata-download-model unsloth/UD-Q5_K_XL # weights, config, state dir
+    systemctl start strata@unsloth-ud-q5_k_xl # logs: journalctl -u strata@<id>
 
-The unit runs `strata serve` as that user with hardening; the engine
-component folder is registered into /var/lib/strata automatically on first
-start (by /usr/lib/strata/engine-register, run as ExecStartPre).
+The instance id is the name the upstream installer gives the model's run
+config (qwen/Q2_0 -> q2_0, unsloth/UD-Q5_K_XL -> unsloth-ud-q5_k_xl);
+strata-list-available prints it beside every pair. strata@<id> runs
 
-* /etc/strata/daemon.conf      - STRATA_HOST / STRATA_PORT / STRATA_CONFIG
-* /etc/strata/strata.json      - engine config template (root:strata 0640)
+    /usr/bin/strata serve --profile /var/lib/strata/<id>/strata-<id>.json \
+                          --host ${STRATA_HOST} --port ${STRATA_PORT}
 
-strata.json ships with REPLACE placeholders for the model path, tokenizer
-and model name - the service fails at start until you point them at real
-files, e.g. models under /var/lib/strata/models (own them with
-`chown -R strata:strata /var/lib/strata/models`). After editing:
+as User=strata with sandboxing, in Control mode (STRATA_CONTROL_INSTALL=1
+plus STRATA_INSTALL_DIR=/var/lib/strata/<id>): the model, its weights and
+its state come from that instance folder and nothing else. The run config
+names the shared engine component ("exe": "component:strata-engine"), so an
+instance never downloads an engine of its own; on first start the unit
+registers the system-built component into /var/lib/strata through
+/usr/lib/strata/engine-register (ExecStartPre, as the service user).
 
-    systemctl restart strata
+* /etc/strata/<id>/daemon.conf - this instance's STRATA_HOST / STRATA_PORT
+                                 and an optional HF_TOKEN (0640 root:strata)
+* /var/lib/strata/<id>/        - the weights, strata-<id>.json and the state
 
-By default the API listens on 127.0.0.1 only. To expose it (STRATA_HOST=
-0.0.0.0) the server refuses to start without an `"api_key"` entry added to
-/etc/strata/strata.json - set one first. The shipped strata.json sets
-`"log": "/var/lib/strata/strata.log"`, so the server and the engine append
-their output to that file (rotated by hand or logrotate, Portage does not
-touch it); the journal keeps the unit-level messages:
+The address defaults to 127.0.0.1:8080 and one port is held by one running
+instance: give the next instance another STRATA_PORT in its own daemon.conf
+before starting it (strata-list-installed shows who holds what).
 
-    journalctl -u strata
+The journal carries the unit and the server:
 
-To keep everything in the journal instead, drop the `"log"` key from
-strata.json and the engine inherits the server's stdout.
+    journalctl -u strata@<id>
+
+The run config also sets "log": /var/lib/strata/<id>/strata-<id>.log - the
+engine's own append-only log for that instance (rotate it by hand or with
+logrotate; Portage does not touch it).
+
+By default the API is reachable from this machine only. To expose an
+instance (STRATA_HOST=0.0.0.0 in its daemon.conf), set an "api_key" in its
+run config first: with no key the server answers only requests whose Host
+is a name it knows (DNS rebinding protection - extra names go to
+"allowed_hosts" in the run config or to STRATA_ALLOWED_HOSTS) and refuses
+/v1 calls from foreign browser pages.
+
+To keep serving across boots: systemctl enable --now strata@<id>. To take a
+model away again: strata-rm-model <id> (it refuses a running instance and
+names the systemctl stop command).
 
 Configuration updates
 ---------------------
-/etc/strata is under Portage's CONFIG_PROTECT: your edits to strata.json
-and daemon.conf survive an upgrade. The new package version's files land
-next to them as ._cfg0000_strata.json (and ._cfg0000_daemon.conf); merge
-them with etc-update or dispatch-conf:
+/etc/strata is under Portage's CONFIG_PROTECT, and the two kinds of files
+in it behave differently. The per-instance env file
+/etc/strata/<id>/daemon.conf is created by strata-download-model, never by
+the recipe - a merge leaves your edits alone, so adjust an instance by
+editing that file and restarting it. The packaged default
+/etc/strata/instances.d/model-instance.conf is a recipe file: your edits
+survive an upgrade and the new version lands beside it as
+._cfg0000_model-instance.conf; merge them with etc-update or dispatch-conf:
 
     etc-update
 
-If you kept a heavily edited strata.json and only want one new upstream
-key, copy that key across by hand instead of taking the new file whole.
-The unit file itself is not protected - it lives under /usr and is
-replaced on every merge; keep local overrides in
-/etc/systemd/system/strata.service.d/ drop-ins (systemctl edit strata).
+Settings you want on every future instance belong in that default (existing
+instances keep their own copy). The unit file itself is not protected - it
+lives under /usr and is replaced on every merge; keep local overrides in
+drop-ins (systemctl edit strata@<id>).
 
 CUDA note (USE=cuda, sm_120 / RTX 50)
 -------------------------------------
@@ -137,12 +172,22 @@ under MIT. Every component folder carries LICENSE.txt (Strata's MIT),
 LICENSE-BUNDLED.txt (which library belongs to which license), the CUDA
 EULA and upstream notices for libatomic/libz; the same texts are
 installed under /usr/share/licenses/<PACKAGE>-<VERSION>/ (for example
-/usr/share/licenses/strata-0.2.22/).
+/usr/share/licenses/strata-0.2.23/).
 
 Models
 ------
-No model weights ship with the package. Use `strata setup` or
-`strata models` to download them into the per-user data directory.
+No model weights ship with the package. On the host a model becomes a
+service instance, and the download is done by the upstream installer (run
+as the service user strata) - see "Server service (systemd)" above:
+
+    strata-list-available [family]         # pairs, sizes, INSTALLED marks
+    strata-download-model <family>/<model> # tens of GB, into the instance dir
+    systemctl start strata@<id>
+
+strata-models-inspect <id> prints one instance (paths, sizes, port, catalog
+data, service state), strata-list-installed lists them, strata-rm-model <id>
+removes one. Gated families (the swift and gyro ones) need an accepted
+license and an HF_TOKEN - strata-download-model --help says where it goes.
 
 Coexistence with other Strata installs
 --------------------------------------
