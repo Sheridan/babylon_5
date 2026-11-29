@@ -9,47 +9,47 @@ Layout
   rm-model} - the host-facing model tools
 * /usr/lib/strata/engine/<version>-linux-x86_64-<backend>/ - engine component
   folder (USE=cuda/hip): the binary, BUILD.json and, with USE=vision, the reader
-* /usr/lib/strata/engine-register - ExecStartPre of strata@.service, building the
-  component folder below out of hard links
+* /usr/lib/strata/engine-register - ExecStartPre of strata@.service, registering the
+  component folder below
 * /etc/strata/instances.d/model-instance.conf - the default env file instances
   are copied from (Configuration updates below)
 
 Engine registration (USE=cuda or USE=hip)
 -----------------------------------------
 Strata resolves engines per user: the service keeps a component folder under
-/var/lib/strata/.local/share/strata. engine-register (ExecStartPre, as
-User=strata) builds that folder as HARD LINKS to the installed component, so
-registering costs a manifest instead of a few hundred MB. Only the manifest is a
-separate file - the one file Strata rewrites inside a component folder - and a
-link keeps the bytes of a running engine available across an update or unmerge.
+/var/lib/strata/.local/share/strata. engine-register (ExecStartPre, as User=strata)
+registers the newest installed component there with `strata components add-build`, a
+copy of a few hundred MB - User=strata cannot hard-link the installed files:
+ProtectSystem=strict puts /usr on another mount (EXDEV) and outside it they belong to
+root (protected_hardlinks, EPERM).
 
-The name in /var/lib/strata/.strata-engine-added says which folder was registered,
-so a merge that installs a newer component registers it on the next instance start
-and drops the previous version's folder unless a model still serves from it. The
+/var/lib/strata/.strata-engine-added names the registered folder, so a merge with a
+newer component re-registers on the next start and drops the older folder unless a
+model still serves from it; a rebuild of the same version re-registers once the
+installed binary is newer than the copy. strata will not choose between two folders of
+one version, so the step retires the others by name and keeps an in-use one. The
 engine changes when the instance restarts:
 
     systemctl restart strata@<id>
 
-Registration never fails the unit: when it cannot run, the stamp keeps the old
-name, journalctl -u strata@<id> says why, and the next start retries. Where a hard
-link is impossible (state on another filesystem) the component is copied, and
-`strata components add-build <folder>` copies one by hand.
+Registration never fails the unit: when it cannot run, the stamp keeps the old name,
+journalctl -u strata@<id> says why, and the next start retries. To do without a copy,
+point the lookup at the system tree - STRATA_COMPONENTS_DIR under Instances below.
 
     strata components engines                # what is registered, in use
     strata components use <folder|newest>    # switch, or pin, no download
     strata components remove <folder>        # drop one; rm the stamp to re-register
 
 The install recomputes the integrity manifest (Portage strips the engine after
-package_engine.py wrote it), so /usr/lib/strata/engine and any folder of links to it
-pass Strata's check; a folder taken out of a binary package needs
-/usr/lib/strata/manifest-refresh first.
+package_engine.py wrote it), so the installed folder passes Strata's check; one from a
+binary package needs /usr/lib/strata/manifest-refresh first.
 
 Building for this PC (USE=cuda)
 -------------------------------
 The engine is built for the GPU of this machine: pkg_pretend reads its compute
 capability (the sandboxed phases cannot - as the portage user NVML answers
 "Insufficient Permissions") and the build emits SASS for that architecture only, no
-PTX - the code a card of another generation runs through the driver:
+PTX for other generations to run through the driver:
 
     cat /usr/lib/strata/engine/*/BUILD.json   # "archs": [120], "ptx": false
 
@@ -63,22 +63,20 @@ Overrides go in one /etc/portage/env file:
                                 # the toolkit allows - no gcc slot is a dependency
 
 With no GPU visible to pkg_pretend and no STRATA_CUDA_ARCHS the build warns and
-compiles the fallback list 80;86;89;120. CXXFLAGS apply to the whole tree and reach
-the host side of the kernel files through -Xcompiler; the instruction-set floor
-upstream keeps for part of that host code (it dispatches at runtime) stays in force.
+compiles the fallback list 80;86;89;120. CXXFLAGS reach the host side of the kernel
+files through -Xcompiler; the instruction-set floor upstream keeps for part of that
+code (it dispatches at runtime) stays in force.
 
-Without USE=cuda/hip there is no engine binary - upstream builds the engine only for
-CUDA or HIP - so let `strata setup` obtain one or rebuild with the flag.
-USE=vision without cuda/hip ships the reader as
-/usr/lib/strata/vision/strata-vision; copy it next to the engine binary, where the
-reader is looked up.
+Without USE=cuda/hip there is no engine binary - upstream builds it for CUDA or HIP
+only - so let `strata setup` obtain one or rebuild with the flag. USE=vision without
+cuda/hip ships the reader as /usr/lib/strata/vision/strata-vision; copy it next to the
+engine binary, where the reader is looked up.
 
 Server service (systemd)
 ------------------------
 The package installs the strata@.service template and the strata system user
-(acct-user/strata). The template has no [Install] section and the merge enables and
-starts nothing: a web server on this machine is an explicit decision, and serving a
-model is three steps:
+(acct-user/strata). The merge enables and starts nothing: a web server on this machine
+is an explicit decision, and serving a model is three steps:
 
     strata-list-available                    # which pairs exist, their sizes
     strata-download-model unsloth/UD-Q5_K_XL # weights, config, state dir
@@ -92,9 +90,9 @@ env file, as User=strata with sandboxing, in Control mode
 (STRATA_CONTROL_INSTALL=1, STRATA_INSTALL_DIR=/var/lib/strata/<id>): model, weights
 and state come from that folder and nothing else. Its run config names the engine as
 "exe": "component:strata-engine", a reference serve resolves to the newest registered
-engine, so a merge moves every instance after a restart where a hand-written path
-would pin one folder. To skip the per-user folder, point the lookup at the system
-tree in /etc/strata/<id>/daemon.conf - that folder's manifest matches its bytes:
+engine, so a merge moves every instance after a restart. To skip the per-user folder,
+point the lookup at the system tree in /etc/strata/<id>/daemon.conf - that folder's
+manifest matches its bytes:
 
     STRATA_COMPONENTS_DIR=/usr/lib/strata
 
@@ -103,10 +101,10 @@ tree in /etc/strata/<id>/daemon.conf - that folder's manifest matches its bytes:
 * /var/lib/strata/<id>/ - the weights, strata-<id>.json and the state
 
 127.0.0.1:8080 by default, one port held by one running instance: give the next one
-another STRATA_PORT in its own daemon.conf before starting it (strata-list-installed
-shows who holds what). The unit and the server share the journal; "log" in the run
-config is /var/lib/strata/<id>/strata-<id>.log, the engine's own append-only log
-(rotate it by hand or with logrotate). The API is reachable from this machine only;
+another STRATA_PORT in its own daemon.conf (strata-list-installed shows who holds
+what). The unit and the server share the journal; "log" in the run config is
+/var/lib/strata/<id>/strata-<id>.log, the engine's append-only log. The API is
+reachable from this machine only;
 to expose an instance (STRATA_HOST=0.0.0.0), set an "api_key" in its run config
 first - without a key the server answers only requests whose Host is a name it knows
 (DNS rebinding protection, extra names in "allowed_hosts" or
@@ -116,13 +114,12 @@ instance and names the systemctl stop command.
 
 Configuration updates
 ---------------------
-/etc/strata is under CONFIG_PROTECT, and its two kinds of files behave differently.
-/etc/strata/<id>/daemon.conf comes from strata-download-model, never the recipe, so
-a merge leaves your edits alone: adjust an instance by editing that file and
-restarting it. /etc/strata/instances.d/model-instance.conf is a recipe file: your
+/etc/strata is under CONFIG_PROTECT and its two kinds of files differ.
+/etc/strata/<id>/daemon.conf comes from strata-download-model, never the recipe, so a
+merge leaves your edits alone: adjust an instance by editing it and restarting.
+/etc/strata/instances.d/model-instance.conf is a recipe file: your
 edits survive and the new version lands beside it as ._cfg0000_model-instance.conf,
-merged with etc-update or dispatch-conf. Settings for every future instance belong in
-that default; existing ones keep their own copy. The unit file is not protected
+merged with etc-update or dispatch-conf. The unit file is not protected
 - under /usr it is replaced on every merge - so keep local overrides in drop-ins
 (systemctl edit strata@<id>).
 
@@ -138,8 +135,8 @@ Registering the engine records a minimum driver version (package_engine.py, defa
 570.124.06 - the oldest R570 branch release CUDA 12.8 toolkits require) and strata
 refuses an engine with an older driver. If your branch is older but works, or you
 built against a newer toolkit, override the threshold in /etc/portage/package.env
-(STRATA_NVIDIA_DRIVER="570.86") and rebuild: it only relaxes or tightens this
-self-check, not what the engine links against.
+(STRATA_NVIDIA_DRIVER="570.86") and rebuild: it only changes this self-check, not
+what the engine links against.
 
 Bundled licenses
 ----------------
@@ -153,11 +150,9 @@ Models
 ------
 No model weights ship with the package: a model becomes a service instance and the
 upstream installer downloads it as the service user strata (Server service above).
-The host tools are strata-list-available [family], strata-download-model
-<family>/<model>, strata-models-inspect <id>, strata-list-installed and
-strata-rm-model <id>. Gated families
-(swift, gyro) need an accepted license and an HF_TOKEN - strata-download-model
---help says where it goes.
+The host tools are strata-list-available, strata-download-model, strata-models-inspect,
+strata-list-installed and strata-rm-model. Gated families (swift, gyro) need an
+accepted license and an HF_TOKEN - strata-download-model --help says where it goes.
 
 Other Strata installs and HIP
 -----------------------------

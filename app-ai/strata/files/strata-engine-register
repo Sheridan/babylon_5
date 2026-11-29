@@ -5,26 +5,44 @@
 # strata resolves engines per user and runs without this entry, so no error path
 # fails the unit: each prints to stderr (journalctl -u strata@<id>) and exits 0.
 #
-# The folder holds HARD LINKS to the installed component rather than a copy: the state
-# costs the manifest, not the engine, and no update or unmerge pulls a file out from
-# under a running engine. Only the manifest is copied - strata rewrites that file.
+# Registration is strata's own `components add-build`, so the state holds a copy a few
+# hundred MB big - hard links are not available to User=strata: ProtectSystem=strict
+# mounts /usr elsewhere (EXDEV) and outside it the files belong to root
+# (protected_hardlinks, EPERM).
 #
 # The stamp holds the NAME of the registered folder, so a newer component registers on
-# the next start and the older folder goes once nothing serves from it - including the
-# copy an earlier version of this script made. Deleting either registers again.
+# the next start and the older folder goes once nothing serves from it. Deleting the
+# folder or the stamp registers again.
 #
 # STRATA_HOME, ENGINE_ROOT and COMPONENTS point the script elsewhere in tests.
 set -u
 
 STRATA_HOME=${STRATA_HOME:-/var/lib/strata}
 ENGINE_ROOT=${ENGINE_ROOT:-/usr/lib/strata/engine}
-COMPONENTS=${COMPONENTS:-${STRATA_HOME}/.local/share/strata/components/engine}
 STAMP="${STRATA_HOME}/.strata-engine-added"
-MANIFEST=engine-component.json
+ENGINE=strata
 
+# An instance may point the lookup at the installed tree (STRATA_COMPONENTS_DIR=
+# /usr/lib/strata): serve then uses the component itself and needs no entry of its own,
+# and that tree is read-only under ProtectSystem=strict, so trying would only log a
+# failure. Otherwise the state folder is where strata itself looks - the user's data dir
+# (the unit sets HOME to ${STRATA_HOME}).
+if [ -n "${STRATA_COMPONENTS_DIR:-}" ]; then
+	STRATA_STATE="${STRATA_COMPONENTS_DIR}"
+elif [ -n "${XDG_DATA_HOME:-}" ]; then
+	STRATA_STATE="${XDG_DATA_HOME}/strata"
+else
+	STRATA_STATE="${HOME:-${STRATA_HOME}}/.local/share/strata"
+fi
+if [ -z "${COMPONENTS:-}" ]; then
+	[ "${STRATA_STATE}" = "${ENGINE_ROOT%/*}" ] && exit 0
+	COMPONENTS="${STRATA_STATE}/components/engine"
+fi
+
+# newest component folder wins when several backends were installed
 comp="$(ls -1dt "${ENGINE_ROOT}"/*/ 2>/dev/null | head -n 1 || true)"
 if [ -z "${comp}" ]; then
-	# nothing installed here: silent no-op
+	# nothing installed under this prefix: silent no-op
 	exit 0
 fi
 comp="${comp%/}"
@@ -32,10 +50,26 @@ want="${comp##*/}"
 
 registered=""
 if [ -f "${STAMP}" ]; then
-	# an empty stamp matches nothing, so an installed system registers once
+	# an empty stamp (written by the first implementation) matches nothing,
+	# so an installed system registers once after this update
 	registered="$(tr -d '[:space:]' < "${STAMP}" 2>/dev/null || true)"
 fi
-if [ "${registered}" = "${want}" ] && [ -d "${COMPONENTS}/${want}" ]; then
+
+# newest folder of this version, if any: add-build names its copy "<component>-local",
+# so the folder is not always the component's name. Variables are prefixed: sh has no
+# local
+strata_newest() {
+	strata_dir="$(ls -1dt "${COMPONENTS}/${want}"*/ 2>/dev/null | head -n 1 || true)"
+	strata_dir="${strata_dir%/}"
+	printf '%s' "${strata_dir##*/}"
+}
+
+final="$(strata_newest)"
+if [ -n "${final}" ] && [ "${registered}" = "${final}" ] \
+	&& [ -f "${COMPONENTS}/${final}/${ENGINE}" ] \
+	&& [ ! "${comp}/${ENGINE}" -nt "${COMPONENTS}/${final}/${ENGINE}" ]; then
+	# registered and current: add-build keeps the source's mtime, so a newer installed
+	# binary means this engine version was rebuilt - a revision of the package
 	exit 0
 fi
 
@@ -44,70 +78,39 @@ if ! mkdir -p "${COMPONENTS}" 2>/dev/null; then
 	exit 0
 fi
 
-# links to every file of the installed component, the manifest kept apart; the target
-# is rebuilt from scratch so a rerun leaves no stale file, and only that folder is
-# ever deleted. Variables are prefixed: POSIX sh has no local
-strata_was_there=no
-[ -d "${COMPONENTS}/${want}" ] && strata_was_there=yes
-strata_link_component() {
-	strata_file=""
-	strata_name=""
-	strata_dest="${COMPONENTS}/${want}"
-	rm -rf "${strata_dest:?}" 2>/dev/null
-	mkdir -p "${strata_dest}" 2>/dev/null || return 1
-	for strata_file in "${comp}"/*; do
-		[ -f "${strata_file}" ] || continue
-		strata_name="$(basename "${strata_file}")"
-		if [ "${strata_name}" = "${MANIFEST}" ]; then
-			cp --remove-destination "${strata_file}" "${strata_dest}/${strata_name}" 2>/dev/null || return 1
-		else
-			ln "${strata_file}" "${strata_dest}/${strata_name}" 2>/dev/null || return 1
-		fi
-	done
-	return 0
-}
-
-linked=yes
-if strata_link_component; then
-	# strata's own look at the folder: the integrity check serve makes, without
-	# starting a server or downloading anything
-	if out="$(strata components engine 2>&1)"; then
-		echo "strata: registered ${want} from ${comp} as hard links"
-	else
-		rc=$?
-		rm -rf "${COMPONENTS:?}/${want:?}" 2>/dev/null
-		echo "strata: linked engine ${want} was refused (code ${rc}), copying it instead: ${out}" >&2
-		linked=no
+if [ -n "${final}" ] && [ "${comp}/${ENGINE}" -nt "${COMPONENTS}/${final}/${ENGINE}" ]; then
+	# a copy of this version that is older than what is installed. A second copy
+	# next to it is not an option: two folders of one version are what strata cannot
+	# choose between
+	if ! out="$(strata components remove "${final}" 2>&1)"; then
+		echo "strata: kept ${final}: ${out}; ${want} not re-registered" >&2
+		exit 0
 	fi
-else
-	# another filesystem, or one without hard links
-	rm -rf "${COMPONENTS:?}/${want:?}" 2>/dev/null
-	echo "strata: cannot link ${comp} into ${COMPONENTS}, copying it instead" >&2
-	linked=no
+	final=""
 fi
 
-if [ "${linked}" = no ]; then
+if [ -z "${final}" ]; then
 	out="$(strata components add-build "${comp}" 2>&1)"
 	rc=$?
 	if [ ${rc} -ne 0 ]; then
 		# a model serving on the GPU makes add-build refuse (Busy): stamp and
-		# folder stay as they are, so the next start retries. The status is read
+		# folders stay as they are, so the next start retries. The status is read
 		# first: "if ! out=$(...)" would leave 0 in $? here
 		echo "strata: engine registration of ${want} failed (code ${rc}): ${out}" >&2
 		exit 0
 	fi
-	# strata names the copy; the stamp must name what exists
-	final="$(ls -1dt "${COMPONENTS}"/*/ 2>/dev/null | head -n 1 || true)"
-	final="${final%/}"
-	final="${final##*/}"
-else
-	final="${want}"
+	# add-build names the copy; the stamp must name what exists
+	final="$(strata_newest)"
+	if [ -z "${final}" ]; then
+		echo "strata: added ${comp} but no folder of it in ${COMPONENTS}" >&2
+		exit 0
+	fi
 fi
 
-# folders strata could not choose between: any of this very version (the copy an
-# earlier implementation made) and the one the stamp names. By NAME, since strata
+# folders strata could not choose between: any other of this very version (a copy of a
+# previous install, a hand-made one) and the one the stamp names. By NAME, since strata
 # refuses a version matching two folders, and answers Busy while one is in use.
-strata_conflict=no
+strata_in_use=""
 for strata_old in "${COMPONENTS}"/*; do
 	[ -d "${strata_old}" ] || continue
 	strata_oldn="${strata_old##*/}"
@@ -115,15 +118,12 @@ for strata_old in "${COMPONENTS}"/*; do
 	case "${strata_oldn}" in "${registered}" | "${final%%-*}"*) ;; *) continue ;; esac
 	if ! out="$(strata components remove "${strata_oldn}" 2>&1)"; then
 		echo "strata: kept ${strata_oldn}: ${out}" >&2
-		[ "${strata_oldn%%-*}" = "${final%%-*}" ] && strata_conflict=yes
+		# one of this very version is still serving: it wins, because strata will
+		# not resolve an engine two folders offer - the next start retries
+		[ "${strata_oldn%%-*}" = "${final%%-*}" ] && strata_in_use="${strata_oldn}"
 	fi
 done
-if [ "${strata_conflict}" = yes ] && [ "${strata_was_there}" = no ]; then
-	# two folders of one version would leave strata choosing: undo this run and
-	# let the next start retry
-	rm -rf "${COMPONENTS:?}/${final:?}" 2>/dev/null
-	exit 0
-fi
+[ -n "${strata_in_use}" ] && final="${strata_in_use}"
 
 if ! ( echo "${final}" > "${STAMP}" ) 2>/dev/null; then
 	echo "strata: could not write ${STAMP}" >&2
