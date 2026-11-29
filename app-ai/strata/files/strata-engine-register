@@ -6,16 +6,21 @@
 # Engine registration is a convenience: strata resolves components per user
 # and can run without this entry (users may register their own builds). The
 # script therefore never fails the unit: every error path prints to stderr
-# (visible in `journalctl -u strata@<id>`) and exits 0. The stamp file makes the
-# registration happen once; removing it repeats the registration after a
-# component folder changes.
+# (visible in `journalctl -u strata@<id>`) and exits 0.
+#
+# The stamp file holds the NAME of the component folder that was registered,
+# not just the fact that something was registered once: a package update that
+# installs a newer engine folder registers it on the next instance start
+# instead of leaving every instance on the engine of the previous install.
+# Registration copies the component into the user's state (a few hundred MB)
+# and happens once per version; `strata components engines` lists the copies,
+# `strata components remove <folder>` deletes the ones no longer in use, and
+# removing the stamp repeats the registration.
 set -u
 
 STRATA_HOME=/var/lib/strata
 ENGINE_ROOT=/usr/lib/strata/engine
 STAMP="${STRATA_HOME}/.strata-engine-added"
-
-[ -e "${STAMP}" ] && exit 0
 
 # newest component folder wins when several backends were installed
 comp="$(ls -1dt "${ENGINE_ROOT}"/*/ 2>/dev/null | head -n 1 || true)"
@@ -24,13 +29,27 @@ if [ -z "${comp}" ]; then
 	exit 0
 fi
 comp="${comp%/}"
+want="$(basename "${comp}")"
 
-out="$(/usr/bin/strata components add-build "${comp}" 2>&1)"
+if [ -f "${STAMP}" ]; then
+	# an empty stamp (written by the first implementation) matches nothing,
+	# so an installed system re-registers once after this update
+	registered="$(tr -d '[:space:]' < "${STAMP}" 2>/dev/null || true)"
+	[ "${registered}" = "${want}" ] && exit 0
+fi
+
+# resolved through PATH: this is the package's own CLI, and the path is the
+# one strata is installed to unless someone moved ${EPREFIX}
+out="$(strata components add-build "${comp}" 2>&1)"
 rc=$?
 if [ ${rc} -ne 0 ]; then
-	echo "strata: engine registration failed (code ${rc}): ${out}" >&2
+	# a model serving on the GPU makes add-build refuse (Busy): keep the old
+	# stamp so the next instance start tries again
+	echo "strata: engine registration of ${want} failed (code ${rc}): ${out}" >&2
 	exit 0
 fi
 
-touch "${STAMP}" 2>/dev/null || echo "strata: could not write ${STAMP}" >&2
+if ! ( echo "${want}" > "${STAMP}" ) 2>/dev/null; then
+	echo "strata: could not write ${STAMP}" >&2
+fi
 exit 0

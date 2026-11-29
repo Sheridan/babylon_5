@@ -444,8 +444,140 @@ EOF
 		# User=strata - a sandboxed non-root user cannot execute files under
 		# /usr/bin in this configuration (the same reason the engine folder
 		# lives under /usr/lib), so it belongs to the libdir, not the bindir.
+		#
+		# The manifest refresher sits next to it although only root runs it
+		# (pkg_preinst, and by hand on a staged image or an unpacked package).
+		# It is written here rather than shipped as an aux file on purpose: the
+		# only variables pointing at the package directory are ${FILESDIR} and
+		# ${EBUILD}, and pkgcheck's EbuildReservedName bans referring to either
+		# of them; files/ is also close to the 50 KiB cap pkgcheck enforces on
+		# it. This is therefore the one and only copy of the logic - the copy
+		# written here is the copy installed and executed. Its indentation is
+		# tabs and it has no double blank lines because it lives inside an
+		# ebuild, which is linted for whitespace rather than for PEP 8.
 		exeinto /usr/lib/strata
 		newexe "${FILESDIR}/strata-engine-register" engine-register
+
+		cat > "${T}/manifest-refresh" <<'REFRESHER' || die
+#!/usr/bin/env python3
+"""Refresh the Strata engine component manifest after Portage strips the files.
+
+tools/packaging/package_engine.py writes engine-component.json while the ebuild
+stages the component, but Portage strips ELF files and splits their debug info
+at the end of the install phase (FEATURES=binpkg-dostrip/splitdebug), so the
+recorded sizes and hashes stop describing the bytes that get installed. Strata
+verifies that manifest before it starts an engine and refuses the component
+when a file differs, which leaves the freshly installed engine unusable.
+
+The ebuild installs this as /usr/lib/strata/manifest-refresh and calls it from
+pkg_preinst, on ${ED}: by then estrip has run and the package database digests
+are not taken yet, so the installed manifest, the installed files and
+/var/db/pkg CONTENTS agree. Running it by hand is how a tree that was never
+merged (an unpacked binary package, a staged image) is checked.
+
+usage: manifest-refresh <component root>   # .../usr/lib/strata/engine
+
+Only the "bytes" and "sha256" of the listed files are rewritten; every other
+field (and the file's mode) stays as upstream wrote it, and a manifest whose
+entries already match is left untouched. A missing or empty root is a silent
+success: USE=-cuda -hip installs no component. A listed file that is gone, or
+a non-null "signature" (a package signed by the release feed), is an error -
+that means upstream packaging changed and a human has to look at it.
+"""
+
+import hashlib
+import json
+import os
+import stat
+import sys
+
+MANIFEST = "engine-component.json"
+CHUNK = 1 << 20
+
+def sha256_of(path):
+	digest = hashlib.sha256()
+	with open(path, "rb") as handle:
+		while True:
+			block = handle.read(CHUNK)
+			if not block:
+				break
+			digest.update(block)
+	return digest.hexdigest()
+
+def fail(message):
+	sys.exit("strata: manifest-refresh: %s" % message)
+
+def refresh(folder):
+	"""Rewrite the digests of one component folder; return the changed count."""
+	manifest = os.path.join(folder, MANIFEST)
+	try:
+		with open(manifest, encoding="utf-8") as handle:
+			data = json.load(handle)
+	except (OSError, ValueError) as exc:
+		fail("%s: unreadable manifest (%s)" % (manifest, exc))
+	if data.get("signature") is not None:
+		fail("%s: a signed component must not be re-hashed" % manifest)
+
+	entries = data.get("files")
+	if not isinstance(entries, list):
+		fail("%s: no file list to refresh" % manifest)
+
+	changed = 0
+	for entry in entries:
+		name = entry.get("path") if isinstance(entry, dict) else None
+		if not name:
+			fail("%s: a manifest entry has no path" % manifest)
+		path = os.path.join(folder, name)
+		try:
+			size = os.path.getsize(path)
+		except OSError as exc:
+			fail("%s: %s is listed but missing (%s)" % (manifest, name, exc))
+		digest = sha256_of(path)
+		if entry.get("bytes") != size or entry.get("sha256") != digest:
+			entry["bytes"] = size
+			entry["sha256"] = digest
+			changed += 1
+	if not changed:
+		return 0
+
+	# the same shape package_engine.py writes, replaced atomically
+	temporary = manifest + ".refresh"
+	mode = stat.S_IMODE(os.stat(manifest).st_mode)
+	with open(temporary, "w", encoding="utf-8") as handle:
+		handle.write(json.dumps(data, indent=1) + "\n")
+	os.chmod(temporary, mode)
+	os.replace(temporary, manifest)
+	print("strata: refreshed %d digest(s) in %s" % (changed, manifest))
+	return changed
+
+def main(argv):
+	if len(argv) != 2:
+		fail("usage: %s <component root>" % os.path.basename(argv[0]))
+	root = argv[1]
+	if not os.path.isdir(root):
+		return 0
+
+	if os.path.isfile(os.path.join(root, MANIFEST)):
+		# called on a single component folder instead of the engine root
+		refresh(root)
+		return 0
+
+	folders = sorted(
+		os.path.join(root, name)
+		for name in os.listdir(root)
+		if os.path.isfile(os.path.join(root, name, MANIFEST))
+	)
+	if not folders:
+		# built without USE=cuda|hip: nothing to refresh, nothing to say
+		return 0
+	for folder in folders:
+		refresh(folder)
+	return 0
+
+if __name__ == "__main__":
+	sys.exit(main(sys.argv))
+REFRESHER
+		newexe "${T}/manifest-refresh" manifest-refresh
 	fi
 
 	# The catalog helper is what the /usr/bin model tools ask their questions
@@ -478,14 +610,50 @@ EOF
 	newins "${FILESDIR}/strata-model-instance.conf" model-instance.conf
 	fperms 0644 /etc/strata/instances.d/model-instance.conf
 
+	# files/ as a whole is capped by pkgcheck at 50 KiB (TotalSizeViolation) and
+	# this package's aux files are close to that limit, so keep this README
+	# compact and check `du -b app-ai/strata/files` after growing it.
 	dodoc "${S}/README.md" "${FILESDIR}/README.gentoo"
+}
+
+pkg_preinst() {
+	# Portage strips the engine binaries and splits their debug info at the end
+	# of the install phase, which is after package_engine.py wrote the component
+	# manifest: the recorded sizes and hashes stop describing the bytes that get
+	# installed, and strata refuses such a component when it starts it. The
+	# manifest is refreshed here rather than in pkg_postinst because the package
+	# database digests are taken after this phase, so the installed files, the
+	# manifest beside them and /var/db/pkg agree (measured 29.11: a file
+	# rewritten in pkg_preinst matches its CONTENTS digest, a file rewritten in
+	# pkg_postinst does not). ${ED} at this point already holds the stripped
+	# bytes, and splitdebug files are in the image too.
+	local engine_dir="${ED}/usr/lib/strata/engine"
+	[[ -d ${engine_dir} ]] || return 0
+
+	# pkg_* phases get no ${FILESDIR}, so the refresher is the copy this package
+	# installs; the cuda|hip condition that installed it is implied by the
+	# component folder above being there
+	local refresher="${ED}/usr/lib/strata/manifest-refresh"
+	[[ -x ${refresher} ]] || die "missing ${refresher##*/} in the installed image"
+
+	# ${PYTHON} is a build-time value (the eclass sets it in pkg_setup only, and
+	# not at all for binary merges); the script needs stdlib json+hashlib, so the
+	# interpreter the target system already runs is enough
+	local py
+	py="$(command -v python3 || true)"
+	[[ -n ${py} ]] || py="${EPREFIX}/usr/bin/python3"
+	[[ -x ${py} ]] || die "python3 is required to refresh the engine component manifest"
+
+	"${py}" "${refresher}" "${engine_dir}" \
+		|| die "engine component manifest refresh failed"
 }
 
 pkg_postinst() {
 	if use cuda || use hip; then
 		elog "Strata's engine was installed as a component folder under"
 		elog "  ${EPREFIX}/usr/lib/strata/engine/"
-		elog "strata@.service registers it before every instance starts"
+		elog "strata@.service registers the newest of those folders before an"
+		elog "instance starts, whenever it is not the one registered yet"
 		elog "(helper /usr/lib/strata/engine-register); other users can"
 		elog "register it with:"
 		elog "  strata components add-build ${EPREFIX}/usr/lib/strata/engine/<folder>"

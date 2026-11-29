@@ -16,8 +16,12 @@ Layout
                    models-inspect,rm-model}
                            - the host-facing model tools (see Models below)
 * /usr/lib/strata/engine-register
-                           - strata@.service's ExecStartPre: registers the
-                             component folder above for the service user
+                           - ExecStartPre of strata@.service: registers the
+                             newest component folder when it is not the one
+                             registered yet
+* /usr/lib/strata/manifest-refresh
+                           - recomputes a component's integrity manifest
+                             (the install runs it; see below)
 * /usr/lib/strata/strata-catalog
                            - the catalog reader those tools ask questions to
                              (administrators do not run it directly)
@@ -27,11 +31,33 @@ Layout
 
 Engine registration (USE=cuda or USE=hip)
 -----------------------------------------
-Strata resolves engines per user, so register the system-built component
-once:
+Strata resolves engines per user: it keeps its own copy of a component folder
+under ~/.local/share/strata (for the service, /var/lib/strata/.local/share).
+An instance start makes that copy - engine-register (ExecStartPre, as
+User=strata) compares the newest folder under /usr/lib/strata/engine with the
+name in /var/lib/strata/.strata-engine-added and registers it when the two
+differ. A package update that installs a newer engine needs no manual step;
+the engine changes when the instance restarts:
 
-    strata components add-build /usr/lib/strata/engine/<folder>
-    strata components engines
+    systemctl restart strata@<id>
+
+Registration never fails the unit: if it cannot run - a model serving on the
+GPU makes add-build refuse (Busy) - the stamp keeps the old name, journalctl
+-u strata@<id> says why, and the next start retries. Each copy costs a few
+hundred MB, so remove the ones no instance runs:
+
+    strata components engines                # copies, which one is in use
+    strata components use <folder|newest>    # switch, no download
+    strata components remove <folder>        # drop an old copy
+    rm /var/lib/strata/.strata-engine-added  # force re-registration
+
+The integrity manifest beside the engine binary describes the installed bytes:
+the install recomputes it, because Portage strips the engine after
+package_engine.py wrote it. So /usr/lib/strata/engine passes Strata's check as
+it is, and so does a copy of it elsewhere; a folder taken out of a binary
+package must be refreshed first:
+
+    /usr/lib/strata/manifest-refresh /usr/lib/strata/engine
 
 CUDA architectures: Portage's sandbox cannot see the GPU, so without an
 override the engine is compiled for the fallback list 80;86;89;120 (no PTX)
@@ -83,9 +109,21 @@ as User=strata with sandboxing, in Control mode (STRATA_CONTROL_INSTALL=1
 plus STRATA_INSTALL_DIR=/var/lib/strata/<id>): the model, its weights and
 its state come from that instance folder and nothing else. The run config
 names the shared engine component ("exe": "component:strata-engine"), so an
-instance never downloads an engine of its own; on first start the unit
-registers the system-built component into /var/lib/strata through
-/usr/lib/strata/engine-register (ExecStartPre, as the service user).
+instance never downloads an engine of its own; the unit registers the
+system-built one for the service user (see Engine registration).
+
+That "exe" value is a reference, not a path: serve resolves it to the newest
+usable registered engine, so an update moves every instance to the new engine
+(after a restart) with no edit in the run configs; a hand-written path would
+pin an instance to one folder and silently outlive it. To pin one on purpose,
+use strata components use, not the config. To skip the per-user copy
+altogether, point the lookup at the system tree in the instance's env file
+(/etc/strata/<id>/daemon.conf):
+
+    STRATA_COMPONENTS_DIR=/usr/lib/strata
+
+which works because that folder's manifest matches its bytes (see Engine
+registration).
 
 * /etc/strata/<id>/daemon.conf - this instance's STRATA_HOST / STRATA_PORT
                                  and an optional HF_TOKEN (0640 root:strata)
@@ -153,26 +191,15 @@ a newer toolkit, override the threshold in /etc/portage/package.env
 relaxes or tightens this self-check, it does not change what the engine
 links against.
 
-Monitor (USE=monitor)
----------------------
-`strata monitor` is a textual-based TUI. The overlay vendors
-dev-python/textual-8.2.8 (a pure-python package built from the GitHub
-release), so no external repository is needed:
-
-    emerge -av dev-python/textual
-
 Bundled licenses
 ----------------
-With USE=cuda/hip the engine component folder embeds runtime libraries
-copied from the GPU toolkit: the NVIDIA ones (libcudart, libcublas,
-libcublasLt, libnvrtc and their dependencies) come from
-dev-util/nvidia-cuda-toolkit and are covered by the NVIDIA CUDA EULA
-(package LICENSE gains NVIDIA-CUDA); the ROCm packages build from source
-under MIT. Every component folder carries LICENSE.txt (Strata's MIT),
-LICENSE-BUNDLED.txt (which library belongs to which license), the CUDA
-EULA and upstream notices for libatomic/libz; the same texts are
-installed under /usr/share/licenses/<PACKAGE>-<VERSION>/ (for example
-/usr/share/licenses/strata-0.2.23/).
+With USE=cuda/hip the component folder embeds runtime libraries from the GPU
+toolkit: the NVIDIA ones (libcudart, libcublas, libcublasLt, libnvrtc and
+their dependencies) are covered by the NVIDIA CUDA EULA (LICENSE gains
+NVIDIA-CUDA), the ROCm ones by MIT. Each folder carries LICENSE.txt,
+LICENSE-BUNDLED.txt (library -> license), LICENSE-CUDA-EULA.txt and upstream
+notices; the same texts are installed under /usr/share/licenses/<P>/ (for
+example /usr/share/licenses/strata-0.2.23-r1/).
 
 Models
 ------
