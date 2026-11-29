@@ -35,7 +35,7 @@ REQUIRED_USE="
 DEPEND="
 	${PYTHON_DEPS}
 	acct-group/strata
-	cuda? ( >=dev-util/nvidia-cuda-toolkit-12.8 sys-devel/gcc:14= )
+	cuda? ( >=dev-util/nvidia-cuda-toolkit-12.8 sys-devel/gcc )
 	hip? ( >=dev-util/hip-6 )
 "
 RDEPEND="
@@ -62,30 +62,165 @@ strata_hip_archs_space() {
 	echo "${a//;/ }"
 }
 
-strata_cuda_archs_setup() {
-	# writes ${T}/cuda-arch (one value per line: numeric archs; first line
-	# carries "native" when CMake should pick the local GPU itself)
-	if [[ -n ${STRATA_CUDA_ARCHS:-} ]]; then
-		local a
-		for a in ${STRATA_CUDA_ARCHS//;/ }; do echo "${a#compute_}"; done \
-			> "${T}/cuda-arch" || die
-	elif command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
-		echo native > "${T}/cuda-arch" || die
-		nvidia-smi --query-gpu=compute_cap --format=csv,noheader \
-			| tr -d '. \r' >> "${T}/cuda-arch" || die
-	else
-		ewarn "STRATA_CUDA_ARCHS is unset and no NVIDIA GPU is visible to the build;"
-		ewarn "compiling for the list 80;86;89;120 without PTX."
-		ewarn "Override via /etc/portage/package.env (STRATA_CUDA_ARCHS) if needed."
-		printf '80\n86\n89\n120\n' > "${T}/cuda-arch" || die
+STRATA_GPU_CAP_FILE="${T%/*}/strata-gpu-cap"
+
+strata_gpu_caps_read() {
+	# the compute capabilities of this PC's GPUs, one per line ("120"); empty
+	# when the GPU cannot be read.  Only pkg_pretend may call this: the phases
+	# it hands over to run as the portage user inside the sandbox, where
+	# nvidia-smi answers "Failed to initialize NVML: Insufficient Permissions"
+	# and cuInit returns 304 (both measured on a host with a visible RTX 5080)
+	local caps=""
+	if command -v nvidia-smi >/dev/null 2>&1; then
+		caps="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null \
+			| tr -d '. \r' | grep -E '^[0-9]+$')"
+	fi
+	if [[ -z ${caps} ]] && command -v python3 >/dev/null 2>&1; then
+		caps="$(python3 - <<'PY' 2>/dev/null
+import ctypes
+try:
+	cu = ctypes.CDLL("libcuda.so.1")
+except OSError:
+	cu = None
+if cu is not None and cu.cuInit(0) == 0:
+	count = ctypes.c_int()
+	cu.cuDeviceGetCount(ctypes.byref(count))
+	for i in range(count.value):
+		major, minor = ctypes.c_int(), ctypes.c_int()
+		one = cu.cuDeviceGetAttribute(ctypes.byref(major), 75, i)
+		two = cu.cuDeviceGetAttribute(ctypes.byref(minor), 76, i)
+		if one == 0 and two == 0:
+			print(major.value * 10 + minor.value)
+PY
+)"
+	fi
+	[[ -n ${caps} ]] && echo "${caps}" | sort -un
+}
+
+pkg_pretend() {
+	use cuda || return 0
+	# an explicit list is the answer already; nothing to detect
+	[[ -n ${STRATA_CUDA_ARCHS:-} ]] && return 0
+	# the value has to travel out of this phase, and ${T} itself will be
+	# recreated before src_unpack, so it goes one level up: the build folder
+	# lives until the merge is over
+	local caps
+	caps="$(strata_gpu_caps_read)"
+	if [[ -z ${caps} ]]; then
+		ewarn "Could not read a compute capability from this PC's GPUs."
+		ewarn "Set STRATA_CUDA_ARCHS (e.g. in /etc/portage/package.env) to build"
+		ewarn "for this card only; otherwise a fallback list of architectures is used."
+	fi
+	if [[ -w ${T%/*} ]]; then
+		addwrite "${T%/*}"
+		printf '%s\n' "${caps:-unknown}" > "${STRATA_GPU_CAP_FILE}" || die
 	fi
 }
 
+strata_cuda_archs_setup() {
+	# writes ${T}/cuda-arch (one numeric arch per line) and ${T}/cuda-ptx
+	# ("yes" when PTX code ships next to the SASS of every arch)
+	local -a archs=( )
+	if [[ -n ${STRATA_CUDA_ARCHS:-} ]]; then
+		local a
+		for a in ${STRATA_CUDA_ARCHS//;/ }; do archs+=( "${a#compute_}" ); done
+	elif [[ -s ${STRATA_GPU_CAP_FILE} && $(head -n 1 "${STRATA_GPU_CAP_FILE}") != "unknown" ]]; then
+		# read by pkg_pretend, where the GPU is reachable
+		mapfile -t archs < "${STRATA_GPU_CAP_FILE}"
+	else
+		ewarn "STRATA_CUDA_ARCHS is unset and no NVIDIA GPU was visible to the"
+		ewarn "build; compiling for the list 80;86;89;120 instead of this PC's"
+		ewarn "card. Set STRATA_CUDA_ARCHS (e.g. in /etc/portage/package.env)"
+		ewarn "to build for this card only."
+		archs=( 80 86 89 120 )
+	fi
+	printf '%s\n' "${archs[@]}" > "${T}/cuda-arch" || die
+	printf '%s\n' "${STRATA_CUDA_PTX:-no}" > "${T}/cuda-ptx" || die
+}
+
+strata_cuda_cmake_archs() {
+	# the -DCMAKE_CUDA_ARCHITECTURES value for the archs of ${T}/cuda-arch:
+	# every arch gets "-real" (SASS only, no PTX) unless STRATA_CUDA_PTX=yes
+	# asks for it — a bare arch makes CMake embed compute_XX PTX next to the
+	# SASS, which is code this PC never runs
+	local a ptx out=""
+	[[ -s ${T}/cuda-ptx ]] && ptx="$(head -n 1 "${T}/cuda-ptx")"
+	for a in $(cat "${T}/cuda-arch"); do
+		[[ ${ptx} == yes ]] || a="${a}-real"
+		out+="${out:+;}${a}"
+	done
+	echo "${out}"
+}
+
+strata_cuda_gcc_ceiling() {
+	# the newest GNU C++ the installed nvcc accepts: nvcc refuses host
+	# compilers past a version it was built against, and states that version
+	# in its own header ("#error unsupported GNU version" guard)
+	local header ceiling=""
+	for header in \
+		"$(dirname "$(command -v nvcc 2>/dev/null || echo /dev/null)")/../include/crt/host_config.h" \
+		"${EPREFIX}/opt/cuda/include/crt/host_config.h" \
+		"${EPREFIX}/usr/local/cuda/include/crt/host_config.h"
+	do
+		[[ -r ${header} ]] || continue
+		ceiling="$(sed -n 's/^#if __GNUC__ > \([0-9]\{1,\}\).*/\1/p' "${header}" | head -n 1)"
+		[[ -n ${ceiling} ]] && break
+	done
+	if [[ -z ${ceiling} ]]; then
+		ceiling=13
+		ewarn "Could not read the host compiler range from the CUDA headers;"
+		ewarn "assuming gcc <= ${ceiling}. Override with STRATA_CUDA_HOST_GCC."
+	fi
+	echo "${ceiling}"
+}
+
+strata_cuda_host_gcc() {
+	# the installed ${CHOST}-gcc to hand nvcc: the newest one the toolkit
+	# accepts, so a machine with only a newer gcc slot still builds
+	local ceiling="$1" n
+	if [[ -n ${STRATA_CUDA_HOST_GCC:-} ]]; then
+		command -v "${CHOST}-gcc-${STRATA_CUDA_HOST_GCC}" >/dev/null 2>&1 || return 2
+		echo "${STRATA_CUDA_HOST_GCC}"
+		return 0
+	fi
+	for (( n = ceiling; n >= 11; n-- )); do
+		if command -v "${CHOST}-gcc-${n}" >/dev/null 2>&1; then
+			echo "${n}"
+			return 0
+		fi
+	done
+	return 1
+}
+
+strata_cuda_host_flags() {
+	# CXXFLAGS tokens wrapped for nvcc: nvcc reads its own flags, not CXXFLAGS,
+	# and rejects "-march=native" outright ("Unknown option"), so the user's
+	# flags travel inside -Xcompiler.  Optimisation and instruction-set flags
+	# only: linker flags, LTO and anything else nvcc's driver does not forward
+	# would break the compile, and upstream keeps its own ISA floor for the
+	# host side of the kernels (it appends its -Xcompiler list after ours)
+	local f out=""
+	for f in ${CXXFLAGS}; do
+		case "${f}" in
+			-flto*|-fuse-ld*|-Wl,*) continue ;;
+			-march*|-mtune*|-O*|-pipe|-f*) ;;
+			*) continue ;;
+		esac
+		out+="${out:+,}${f}"
+	done
+	[[ -n ${out} ]] && printf '%s\n' "-Xcompiler=${out}"
+}
+
 src_configure() {
-	local cuda_cmake="" cuda_host=""
+	local cuda_cmake="" cuda_host="" cuda_host_flags=""
 	if use cuda; then
-		# CUDA 12.9 refuses host compilers newer than gcc 14
-		local host_gcc="${STRATA_CUDA_HOST_GCC:-14}"
+		# nvcc refuses host compilers newer than the toolkit was built for; the
+		# boundary is read from the toolkit itself instead of a fixed slot
+		local ceiling
+		ceiling="$(strata_cuda_gcc_ceiling)"
+		local host_gcc
+		host_gcc="$(strata_cuda_host_gcc "${ceiling}")" \
+			|| die "no ${CHOST}-gcc <= ${ceiling} found (nvcc accepts that range; STRATA_CUDA_HOST_GCC selects one)"
 		local cuda_host="${CHOST}-gcc-${host_gcc}"
 		command -v "${cuda_host}" >/dev/null 2>&1 \
 			|| die "nvcc host compiler ${cuda_host} not found (set STRATA_CUDA_HOST_GCC)"
@@ -95,11 +230,11 @@ src_configure() {
 		export CC="${cuda_host}"
 		export CXX="${CHOST}-g++-${host_gcc}"
 		strata_cuda_archs_setup
-		if [[ "$(head -n 1 "${T}/cuda-arch")" == native ]]; then
-			cuda_cmake="native"
-		else
-			cuda_cmake="$(tr '\n' ';' < "${T}/cuda-arch" | sed 's/;$//')"
-		fi
+		# read once: a later phase run by hand must fall back loudly rather than
+		# build from a capability file of some earlier build
+		rm -f "${STRATA_GPU_CAP_FILE}" || die
+		cuda_cmake="$(strata_cuda_cmake_archs)"
+		cuda_host_flags="$(strata_cuda_host_flags)"
 	fi
 
 	local mycmakeargs=(
@@ -118,6 +253,12 @@ src_configure() {
 		"-DCMAKE_CUDA_ARCHITECTURES=${cuda_cmake}"
 		"-DCMAKE_CUDA_HOST_COMPILER=${cuda_host}"
 	)
+	# the user's optimisation flags for the host side of the kernels; empty
+	# CXXFLAGS leaves the option out rather than handing nvcc an empty
+	# -Xcompiler
+	if use cuda && [[ -n ${cuda_host_flags} ]]; then
+		mycmakeargs+=( "-DCMAKE_CUDA_FLAGS=${cuda_host_flags}" )
+	fi
 
 	if use hip; then
 		local hip_archs
@@ -159,6 +300,9 @@ src_configure() {
 			"-DCMAKE_CUDA_ARCHITECTURES=${cuda_cmake}"
 			"-DCMAKE_CUDA_HOST_COMPILER=${cuda_host}"
 		)
+		if use cuda && [[ -n ${cuda_host_flags} ]]; then
+			vargs+=( "-DCMAKE_CUDA_FLAGS=${cuda_host_flags}" )
+		fi
 		use hip && vargs+=( "-DSTRATA_VISION_HIP_ARCHS=${hip_archs}" )
 		cmake "${vargs[@]}" || die "vision configure failed"
 	fi
@@ -348,18 +492,17 @@ EOF
 		local backend=cuda archs_json="" a
 		if use cuda; then
 			local -a num_archs=( )
-			# cuda-arch starts with "native" only when CMake probes the GPU;
-			# otherwise every line is an arch
-			if [[ "$(head -n 1 "${T}/cuda-arch")" == native ]]; then
-				num_archs=( $(tail -n +2 "${T}/cuda-arch") )
-			fi
-			[[ ${#num_archs[@]} -gt 0 ]] || num_archs=( $(cat "${T}/cuda-arch") )
+			# one arch per line, as strata_cuda_archs_setup wrote it
+			mapfile -t num_archs < "${T}/cuda-arch"
 			for a in "${num_archs[@]}"; do
 				arch_args+=( --arch "sm_${a}" )
 				archs_json+="${archs_json:+,}${a}"
 			done
-			local cuda_ver
+			local cuda_ver ptx_field=false
 			cuda_ver="$(nvcc --version | sed -n 's/.*release \([0-9.]*\).*/\1/p')"
+			# what the component really carries: CMake embeds compute_XX PTX
+			# next to the SASS unless the arch list asked for "-real"
+			[[ "$(head -n 1 "${T}/cuda-ptx")" == yes ]] && ptx_field=true
 			# the reader ships built for the very archs the engine was
 			# compiled for; package_engine.py refuses the pair otherwise
 			local vision_archs_json=""
@@ -369,7 +512,7 @@ EOF
 "version": "${engine_pv}",
 "source": "portage",
 "archs": [${archs_json}],
-"ptx": false,
+"ptx": ${ptx_field},
 "cuda": "${cuda_ver}",
 "vision": "${vision_field}",
 "vision_archs": "${vision_archs_json}",

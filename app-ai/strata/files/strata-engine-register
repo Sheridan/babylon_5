@@ -1,55 +1,124 @@
 #!/bin/sh
-# Register the system-built engine component in strata's state directory.
-# Called as strata@.service's ExecStartPre as the service user (User=strata),
-# before the server of the model instance starts.
+# Register the system-built engine component for strata's service user, as
+# strata@.service's ExecStartPre (User=strata), before the model server starts.
 #
-# Engine registration is a convenience: strata resolves components per user
-# and can run without this entry (users may register their own builds). The
-# script therefore never fails the unit: every error path prints to stderr
-# (visible in `journalctl -u strata@<id>`) and exits 0.
+# strata resolves engines per user and runs without this entry, so no error path
+# fails the unit: each prints to stderr (journalctl -u strata@<id>) and exits 0.
 #
-# The stamp file holds the NAME of the component folder that was registered,
-# not just the fact that something was registered once: a package update that
-# installs a newer engine folder registers it on the next instance start
-# instead of leaving every instance on the engine of the previous install.
-# Registration copies the component into the user's state (a few hundred MB)
-# and happens once per version; `strata components engines` lists the copies,
-# `strata components remove <folder>` deletes the ones no longer in use, and
-# removing the stamp repeats the registration.
+# The folder holds HARD LINKS to the installed component rather than a copy: the state
+# costs the manifest, not the engine, and no update or unmerge pulls a file out from
+# under a running engine. Only the manifest is copied - strata rewrites that file.
+#
+# The stamp holds the NAME of the registered folder, so a newer component registers on
+# the next start and the older folder goes once nothing serves from it - including the
+# copy an earlier version of this script made. Deleting either registers again.
+#
+# STRATA_HOME, ENGINE_ROOT and COMPONENTS point the script elsewhere in tests.
 set -u
 
-STRATA_HOME=/var/lib/strata
-ENGINE_ROOT=/usr/lib/strata/engine
+STRATA_HOME=${STRATA_HOME:-/var/lib/strata}
+ENGINE_ROOT=${ENGINE_ROOT:-/usr/lib/strata/engine}
+COMPONENTS=${COMPONENTS:-${STRATA_HOME}/.local/share/strata/components/engine}
 STAMP="${STRATA_HOME}/.strata-engine-added"
+MANIFEST=engine-component.json
 
-# newest component folder wins when several backends were installed
 comp="$(ls -1dt "${ENGINE_ROOT}"/*/ 2>/dev/null | head -n 1 || true)"
 if [ -z "${comp}" ]; then
-	# nothing installed under this prefix: silent no-op
+	# nothing installed here: silent no-op
 	exit 0
 fi
 comp="${comp%/}"
 want="$(basename "${comp}")"
 
+registered=""
 if [ -f "${STAMP}" ]; then
-	# an empty stamp (written by the first implementation) matches nothing,
-	# so an installed system re-registers once after this update
+	# an empty stamp matches nothing, so an installed system registers once
 	registered="$(tr -d '[:space:]' < "${STAMP}" 2>/dev/null || true)"
-	[ "${registered}" = "${want}" ] && exit 0
 fi
-
-# resolved through PATH: this is the package's own CLI, and the path is the
-# one strata is installed to unless someone moved ${EPREFIX}
-out="$(strata components add-build "${comp}" 2>&1)"
-rc=$?
-if [ ${rc} -ne 0 ]; then
-	# a model serving on the GPU makes add-build refuse (Busy): keep the old
-	# stamp so the next instance start tries again
-	echo "strata: engine registration of ${want} failed (code ${rc}): ${out}" >&2
+if [ "${registered}" = "${want}" ] && [ -d "${COMPONENTS}/${want}" ]; then
 	exit 0
 fi
 
-if ! ( echo "${want}" > "${STAMP}" ) 2>/dev/null; then
+if ! mkdir -p "${COMPONENTS}" 2>/dev/null; then
+	echo "strata: cannot write ${COMPONENTS}; engine ${want} not registered" >&2
+	exit 0
+fi
+
+# links to every file of the installed component, the manifest kept apart; the target
+# is rebuilt from scratch so a rerun leaves no stale file, and only that folder is
+# ever deleted. Variables are prefixed: POSIX sh has no local
+strata_was_there=no
+[ -d "${COMPONENTS}/${want}" ] && strata_was_there=yes
+strata_link_component() {
+	strata_file=""
+	strata_name=""
+	strata_dest="${COMPONENTS}/${want}"
+	rm -rf "${strata_dest:?}" 2>/dev/null
+	mkdir -p "${strata_dest}" 2>/dev/null || return 1
+	for strata_file in "${comp}"/*; do
+		[ -f "${strata_file}" ] || continue
+		strata_name="$(basename "${strata_file}")"
+		if [ "${strata_name}" = "${MANIFEST}" ]; then
+			cp --remove-destination "${strata_file}" "${strata_dest}/${strata_name}" 2>/dev/null || return 1
+		else
+			ln "${strata_file}" "${strata_dest}/${strata_name}" 2>/dev/null || return 1
+		fi
+	done
+	return 0
+}
+
+linked=yes
+if strata_link_component; then
+	# strata's own look at the folder: the integrity check serve makes, without
+	# starting a server or downloading anything
+	if out="$(strata components engine 2>&1)"; then
+		echo "strata: registered ${want} from ${comp} as hard links"
+	else
+		rc=$?
+		rm -rf "${COMPONENTS:?}/${want:?}" 2>/dev/null
+		echo "strata: linked engine ${want} was refused (code ${rc}), copying it instead: ${out}" >&2
+		linked=no
+	fi
+else
+	# another filesystem, or one without hard links
+	rm -rf "${COMPONENTS:?}/${want:?}" 2>/dev/null
+	echo "strata: cannot link ${comp} into ${COMPONENTS}, copying it instead" >&2
+	linked=no
+fi
+
+if [ "${linked}" = no ]; then
+	out="$(strata components add-build "${comp}" 2>&1)"
+	rc=$?
+	if [ ${rc} -ne 0 ]; then
+		# a model serving on the GPU makes add-build refuse (Busy): stamp and
+		# folder stay as they are, so the next start retries. The status is read
+		# first: "if ! out=$(...)" would leave 0 in $? here
+		echo "strata: engine registration of ${want} failed (code ${rc}): ${out}" >&2
+		exit 0
+	fi
+	# strata names the copy; the stamp must name what exists
+	final="$(ls -1dt "${COMPONENTS}"/*/ 2>/dev/null | head -n 1 || true)"
+	final="${final%/}"
+	final="$(basename "${final}")"
+else
+	final="${want}"
+fi
+
+if [ -n "${registered}" ] && [ "${registered}" != "${final}" ] && [ -d "${COMPONENTS}/${registered}" ]; then
+	# the older folder, by NAME: strata refuses a version that matches two
+	# folders, and answers Busy while an instance still serves from it
+	if ! out="$(strata components remove "${registered}" 2>&1)"; then
+		echo "strata: kept ${registered} as well: ${out}" >&2
+		if [ "${registered%%-*}" = "${final%%-*}" ] && [ "${strata_was_there}" = no ]; then
+			# not leaving strata to choose between two folders of one version:
+			# undo this run and let the next start retry
+			rm -rf "${COMPONENTS:?}/${final:?}" 2>/dev/null
+			exit 0
+		fi
+	fi
+fi
+
+if ! ( echo "${final}" > "${STAMP}" ) 2>/dev/null; then
 	echo "strata: could not write ${STAMP}" >&2
 fi
 exit 0

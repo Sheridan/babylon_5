@@ -3,230 +3,169 @@ Strata in the babylon_5 overlay
 
 Layout
 ------
-* /usr/bin/strata          - wrapper pinning STRATA_PYTHON to the ebuild's
-                             interpreter (override with STRATA_PYTHON=...)
-* /usr/share/strata/       - the Terminal tree (strata.py, CLI, Control,
-                             the API server and its web assets)
-* /usr/bin/strata-{plan,gguf,dequant} - engine utilities (every USE setup)
-* /usr/lib/strata/engine/<version>-linux-x86_64-<backend>/
-                           - engine component folder (USE=cuda/hip):
-                             the engine binary, BUILD.json and, with
-                             USE=vision, the picture reader
-* /usr/bin/strata-{list-available,download-model,list-installed,
-                   models-inspect,rm-model}
-                           - the host-facing model tools (see Models below)
-* /usr/lib/strata/engine-register
-                           - ExecStartPre of strata@.service: registers the
-                             newest component folder when it is not the one
-                             registered yet
-* /usr/lib/strata/manifest-refresh
-                           - recomputes a component's integrity manifest
-                             (the install runs it; see below)
-* /usr/lib/strata/strata-catalog
-                           - the catalog reader those tools ask questions to
-                             (administrators do not run it directly)
-* /etc/strata/instances.d/model-instance.conf
-                           - the default env file instance copies come from
-                             (Configuration updates below)
+* /usr/bin/strata - wrapper pinning STRATA_PYTHON to the ebuild's interpreter
+  (override STRATA_PYTHON); /usr/share/strata holds the Terminal tree
+* /usr/bin/strata-{list-available,download-model,list-installed,models-inspect,
+  rm-model} - the host-facing model tools
+* /usr/lib/strata/engine/<version>-linux-x86_64-<backend>/ - engine component
+  folder (USE=cuda/hip): the binary, BUILD.json and, with USE=vision, the reader
+* /usr/lib/strata/engine-register - ExecStartPre of strata@.service (registration
+  below); /usr/lib/strata/manifest-refresh recomputes a component's manifest
+* /etc/strata/instances.d/model-instance.conf - the default env file instances
+  are copied from (Configuration updates below)
 
 Engine registration (USE=cuda or USE=hip)
 -----------------------------------------
-Strata resolves engines per user: it keeps its own copy of a component folder
-under ~/.local/share/strata (for the service, /var/lib/strata/.local/share).
-An instance start makes that copy - engine-register (ExecStartPre, as
-User=strata) compares the newest folder under /usr/lib/strata/engine with the
-name in /var/lib/strata/.strata-engine-added and registers it when the two
-differ. A package update that installs a newer engine needs no manual step;
-the engine changes when the instance restarts:
+Strata resolves engines per user: the service keeps a component folder under
+/var/lib/strata/.local/share/strata. engine-register (ExecStartPre, as
+User=strata) builds that folder as HARD LINKS to the installed component, so
+registering costs a manifest instead of a few hundred MB. Only the manifest is a
+separate file - the one file Strata rewrites inside a component folder - and a
+link keeps the bytes of a running engine available across an update or unmerge.
+
+The name in /var/lib/strata/.strata-engine-added says which folder was registered,
+so a merge that installs a newer component registers it on the next instance start
+and drops the previous version's folder unless a model still serves from it. The
+engine changes when the instance restarts:
 
     systemctl restart strata@<id>
 
-Registration never fails the unit: if it cannot run - a model serving on the
-GPU makes add-build refuse (Busy) - the stamp keeps the old name, journalctl
--u strata@<id> says why, and the next start retries. Each copy costs a few
-hundred MB, so remove the ones no instance runs:
+Registration never fails the unit: when it cannot run, the stamp keeps the old
+name, journalctl -u strata@<id> says why, and the next start retries. Where a hard
+link is impossible (state on another filesystem) the component is copied, and
+`strata components add-build <folder>` copies one by hand.
 
-    strata components engines                # copies, which one is in use
-    strata components use <folder|newest>    # switch, no download
-    strata components remove <folder>        # drop an old copy
+    strata components engines                # what is registered, in use
+    strata components use <folder|newest>    # switch, or pin, no download
+    strata components remove <version>       # drop an old version
     rm /var/lib/strata/.strata-engine-added  # force re-registration
 
-The integrity manifest beside the engine binary describes the installed bytes:
-the install recomputes it, because Portage strips the engine after
-package_engine.py wrote it. So /usr/lib/strata/engine passes Strata's check as
-it is, and so does a copy of it elsewhere; a folder taken out of a binary
-package must be refreshed first:
+The install recomputes the integrity manifest (Portage strips the engine after
+package_engine.py wrote it), so /usr/lib/strata/engine and any folder of links to it
+pass Strata's check; a folder taken out of a binary package needs
+/usr/lib/strata/manifest-refresh first.
 
-    /usr/lib/strata/manifest-refresh /usr/lib/strata/engine
+Building for this PC (USE=cuda)
+-------------------------------
+The engine is built for the GPU of this machine: pkg_pretend reads its compute
+capability (the sandboxed phases cannot - as the portage user NVML answers
+"Insufficient Permissions") and the build emits SASS for that architecture only, no
+PTX - the code a card of another generation runs through the driver:
 
-CUDA architectures: Portage's sandbox cannot see the GPU, so without an
-override the engine is compiled for the fallback list 80;86;89;120 (no PTX)
-with a warning. Pin exactly what you need via /etc/portage/package.env:
+    cat /usr/lib/strata/engine/*/BUILD.json   # "archs": [120], "ptx": false
 
-    app-ai/strata strata-arch.conf      # STRATA_CUDA_ARCHS="120"
+Overrides go in one /etc/portage/env file:
 
-nvcc (CUDA toolkit 12.8/12.9) rejects host compilers newer than gcc 14, so
-the CUDA build pins the whole tree to x86_64-pc-linux-gnu-gcc-14
-(sys-devel/gcc:14 is pulled in automatically). Set STRATA_CUDA_HOST_GCC in
-package.env if your toolkit wants a different gcc slot.
+    app-ai/strata strata-build.conf
 
-Known issue: with Portage's pid-namespace sandbox, nvcc can hang in
-do_wait with zombie children during the kernel compile. If the build
-stalls at a high ninja step count for many minutes with zero CPU, add to
-/etc/portage/env/strata-pid-ns.conf:
+    STRATA_CUDA_ARCHS="80;120"  # a list of cards instead of this one's
+    STRATA_CUDA_PTX=yes         # add PTX for cards not built for
+    STRATA_CUDA_HOST_GCC=15     # nvcc host compiler; by default the newest gcc
+                                # the toolkit accepts, whose ceiling its own
+                                # header states - no gcc slot is a dependency
 
-    PID_SANDBOX=disable
+With no GPU visible to pkg_pretend and no STRATA_CUDA_ARCHS the build warns and
+compiles the fallback list 80;86;89;120. CXXFLAGS apply to the whole tree and reach
+the host side of the kernel files through -Xcompiler; the instruction-set floor
+upstream keeps for part of that host code (it dispatches at runtime) stays in force.
 
-and reference it from package.env next to the lines above.
-
-Without USE=cuda/hip Strata installs without an engine binary: upstream
-builds the engine only for CUDA or HIP. In that setup let `strata setup`
-obtain an engine, or rebuild the package with the flag. USE=vision without
-cuda/hip ships the picture reader as /usr/lib/strata/vision/strata-vision;
-copy it into an engine folder next to the engine binary to use it (the
-reader is looked up next to the engine, not on PATH).
+Without USE=cuda/hip there is no engine binary - upstream builds the engine only for
+CUDA or HIP - so let `strata setup` obtain one or rebuild with the flag.
+USE=vision without cuda/hip ships the reader as
+/usr/lib/strata/vision/strata-vision; copy it next to the engine binary, where the
+reader is looked up.
 
 Server service (systemd)
 ------------------------
-The package installs the unit template strata@.service and creates the
-system user strata (via acct-user/strata). The template has no [Install]
-section and the merge enables and starts nothing: a web server listening on
-this machine must be an explicit decision, and serving a model is three
-steps:
+The package installs the strata@.service template and the strata system user
+(acct-user/strata). The template has no [Install] section and the merge enables and
+starts nothing: a web server on this machine is an explicit decision, and serving a
+model is three steps:
 
     strata-list-available                    # which pairs exist, their sizes
     strata-download-model unsloth/UD-Q5_K_XL # weights, config, state dir
     systemctl start strata@unsloth-ud-q5_k_xl # logs: journalctl -u strata@<id>
 
-The instance id is the name the upstream installer gives the model's run
-config (qwen/Q2_0 -> q2_0, unsloth/UD-Q5_K_XL -> unsloth-ud-q5_k_xl);
-strata-list-available prints it beside every pair. strata@<id> runs
-
-    /usr/bin/strata serve --profile /var/lib/strata/<id>/strata-<id>.json \
-                          --host ${STRATA_HOST} --port ${STRATA_PORT}
-
-as User=strata with sandboxing, in Control mode (STRATA_CONTROL_INSTALL=1
-plus STRATA_INSTALL_DIR=/var/lib/strata/<id>): the model, its weights and
-its state come from that instance folder and nothing else. The run config
-names the shared engine component ("exe": "component:strata-engine"), so an
-instance never downloads an engine of its own; the unit registers the
-system-built one for the service user (see Engine registration).
-
-That "exe" value is a reference, not a path: serve resolves it to the newest
-usable registered engine, so an update moves every instance to the new engine
-(after a restart) with no edit in the run configs; a hand-written path would
-pin an instance to one folder and silently outlive it. To pin one on purpose,
-use strata components use, not the config. To skip the per-user copy
-altogether, point the lookup at the system tree in the instance's env file
-(/etc/strata/<id>/daemon.conf):
+The instance id is the name the upstream installer gives the model's run config
+(qwen/Q2_0 -> q2_0, unsloth/UD-Q5_K_XL -> unsloth-ud-q5_k_xl). strata@<id> runs
+`strata serve --profile
+/var/lib/strata/<id>/strata-<id>.json` with --host and --port from the instance's
+env file, as User=strata with sandboxing, in Control mode
+(STRATA_CONTROL_INSTALL=1, STRATA_INSTALL_DIR=/var/lib/strata/<id>): model, weights
+and state come from that folder and nothing else. Its run config names the engine as
+"exe": "component:strata-engine", a reference serve resolves to the newest registered
+engine, so a merge moves every instance after a restart where a hand-written path
+would pin one folder. To skip the per-user folder, point the lookup at the system
+tree in /etc/strata/<id>/daemon.conf - that folder's manifest matches its bytes:
 
     STRATA_COMPONENTS_DIR=/usr/lib/strata
 
-which works because that folder's manifest matches its bytes (see Engine
-registration).
+* /etc/strata/<id>/daemon.conf - the instance's STRATA_HOST / STRATA_PORT and an
+  optional HF_TOKEN (0640 root:strata)
+* /var/lib/strata/<id>/ - the weights, strata-<id>.json and the state
 
-* /etc/strata/<id>/daemon.conf - this instance's STRATA_HOST / STRATA_PORT
-                                 and an optional HF_TOKEN (0640 root:strata)
-* /var/lib/strata/<id>/        - the weights, strata-<id>.json and the state
-
-The address defaults to 127.0.0.1:8080 and one port is held by one running
-instance: give the next instance another STRATA_PORT in its own daemon.conf
-before starting it (strata-list-installed shows who holds what).
-
-The journal carries the unit and the server:
-
-    journalctl -u strata@<id>
-
-The run config also sets "log": /var/lib/strata/<id>/strata-<id>.log - the
-engine's own append-only log for that instance (rotate it by hand or with
-logrotate; Portage does not touch it).
-
-By default the API is reachable from this machine only. To expose an
-instance (STRATA_HOST=0.0.0.0 in its daemon.conf), set an "api_key" in its
-run config first: with no key the server answers only requests whose Host
-is a name it knows (DNS rebinding protection - extra names go to
-"allowed_hosts" in the run config or to STRATA_ALLOWED_HOSTS) and refuses
-/v1 calls from foreign browser pages.
-
-To keep serving across boots: systemctl enable --now strata@<id>. To take a
-model away again: strata-rm-model <id> (it refuses a running instance and
-names the systemctl stop command).
+127.0.0.1:8080 by default, one port held by one running instance: give the next one
+another STRATA_PORT in its own daemon.conf before starting it (strata-list-installed
+shows who holds what). The unit and the server share the journal; "log" in the run
+config is /var/lib/strata/<id>/strata-<id>.log, the engine's own append-only log
+(rotate it by hand or with logrotate). The API is reachable from this machine only;
+to expose an instance (STRATA_HOST=0.0.0.0), set an "api_key" in its run config
+first - without a key the server answers only requests whose Host is a name it knows
+(DNS rebinding protection, extra names in "allowed_hosts" or
+STRATA_ALLOWED_HOSTS). To keep serving across boots: systemctl enable --now
+strata@<id>. To take a model away: strata-rm-model <id>, which refuses a running
+instance and names the systemctl stop command.
 
 Configuration updates
 ---------------------
-/etc/strata is under Portage's CONFIG_PROTECT, and the two kinds of files
-in it behave differently. The per-instance env file
-/etc/strata/<id>/daemon.conf is created by strata-download-model, never by
-the recipe - a merge leaves your edits alone, so adjust an instance by
-editing that file and restarting it. The packaged default
-/etc/strata/instances.d/model-instance.conf is a recipe file: your edits
-survive an upgrade and the new version lands beside it as
-._cfg0000_model-instance.conf; merge them with etc-update or dispatch-conf:
-
-    etc-update
-
-Settings you want on every future instance belong in that default (existing
-instances keep their own copy). The unit file itself is not protected - it
-lives under /usr and is replaced on every merge; keep local overrides in
-drop-ins (systemctl edit strata@<id>).
+/etc/strata is under CONFIG_PROTECT, and its two kinds of files behave differently.
+/etc/strata/<id>/daemon.conf comes from strata-download-model, never the recipe, so
+a merge leaves your edits alone: adjust an instance by editing that file and
+restarting it. /etc/strata/instances.d/model-instance.conf is a recipe file: your
+edits survive and the new version lands beside it as ._cfg0000_model-instance.conf,
+merged with etc-update or dispatch-conf. Settings for every future instance belong in
+that default; existing ones keep their own copy. The unit file is not protected
+- under /usr it is replaced on every merge - so keep local overrides in drop-ins
+(systemctl edit strata@<id>).
 
 CUDA note (USE=cuda, sm_120 / RTX 50)
 -------------------------------------
-Upstream warns that engines built with CUDA < 13.0 can crash on long
-prompts on sm_120 cards (engine issues #220, #224) and prints a CMake
-warning when built with CUDA 12.x. Build against
-dev-util/nvidia-cuda-toolkit >= 13 when available (the bentoo repo has
-13.5) and rebuild this package afterwards; the installed engine ships
-its own CUDA runtime libs, so upgrading the toolkit does not break the
-running engine until you rebuild.
+Engines built with CUDA < 13.0 can crash on long prompts on sm_120 cards (upstream
+engine issues #220, #224). Build against dev-util/nvidia-cuda-toolkit >= 13 (bentoo
+has 13.5) and rebuild: the engine ships its own CUDA runtime libs, so a toolkit
+upgrade does not break it.
 
 Minimum NVIDIA driver
 ---------------------
-When registering the engine, package_engine.py records a minimum driver
-version (default 570.124.06, the oldest R570 branch release that CUDA
-12.8 toolkits require); strata refuses to start an engine whose driver
-is older. If your driver branch is older but works, or you built against
-a newer toolkit, override the threshold in /etc/portage/package.env
-(STRATA_NVIDIA_DRIVER="570.86") and rebuild - a wrong threshold only
-relaxes or tightens this self-check, it does not change what the engine
-links against.
+Registering the engine records a minimum driver version (package_engine.py, default
+570.124.06 - the oldest R570 branch release CUDA 12.8 toolkits require) and strata
+refuses an engine with an older driver. If your branch is older but works, or you
+built against a newer toolkit, override the threshold in /etc/portage/package.env
+(STRATA_NVIDIA_DRIVER="570.86") and rebuild: it only relaxes or tightens this
+self-check, not what the engine links against.
 
 Bundled licenses
 ----------------
-With USE=cuda/hip the component folder embeds runtime libraries from the GPU
-toolkit: the NVIDIA ones (libcudart, libcublas, libcublasLt, libnvrtc and
-their dependencies) are covered by the NVIDIA CUDA EULA (LICENSE gains
-NVIDIA-CUDA), the ROCm ones by MIT. Each folder carries LICENSE.txt,
-LICENSE-BUNDLED.txt (library -> license), LICENSE-CUDA-EULA.txt and upstream
-notices; the same texts are installed under /usr/share/licenses/<P>/ (for
-example /usr/share/licenses/strata-0.2.23-r1/).
+With USE=cuda/hip the component folder embeds GPU toolkit runtime libraries: the
+NVIDIA ones (libcudart, libcublas, libcublasLt, libnvrtc) fall under the NVIDIA CUDA
+EULA (LICENSE gains NVIDIA-CUDA), the ROCm ones under MIT. The folder carries
+LICENSE.txt, LICENSE-BUNDLED.txt (library -> license), LICENSE-CUDA-EULA.txt and
+upstream notices, the same texts under /usr/share/licenses/<P>/.
 
 Models
 ------
-No model weights ship with the package. On the host a model becomes a
-service instance, and the download is done by the upstream installer (run
-as the service user strata) - see "Server service (systemd)" above:
+No model weights ship with the package: a model becomes a service instance and the
+upstream installer downloads it as the service user strata (Server service above).
+The host tools are strata-list-available [family], strata-download-model
+<family>/<model>, strata-models-inspect <id>, strata-list-installed and
+strata-rm-model <id>. Gated families
+(swift, gyro) need an accepted license and an HF_TOKEN - strata-download-model
+--help says where it goes.
 
-    strata-list-available [family]         # pairs, sizes, INSTALLED marks
-    strata-download-model <family>/<model> # tens of GB, into the instance dir
-    systemctl start strata@<id>
-
-strata-models-inspect <id> prints one instance (paths, sizes, port, catalog
-data, service state), strata-list-installed lists them, strata-rm-model <id>
-removes one. Gated families (the swift and gyro ones) need an accepted
-license and an HF_TOKEN - strata-download-model --help says where it goes.
-
-Coexistence with other Strata installs
---------------------------------------
-The CLI here shares the per-user data directory (~/.local/share/strata)
-with desktop/standalone installs. A newer CLI migrates instance configs on
-sight (e.g. the RAM budget rule), so if another Strata version owns that
-directory, run package smokes against an isolated home first:
-
-    HOME=$(mktemp -d) strata --help
-
-HIP note
---------
-The HIP branch has not yet been exercised on real ROCm hardware by this
-overlay; report failures with the build log. STRATA_HIP_ARCHS overrides
-the default "gfx1100;gfx1201".
+Other Strata installs and HIP
+-----------------------------
+The CLI shares ~/.local/share/strata with desktop/standalone installs and a newer CLI
+migrates instance configs on sight: smoke the package in an isolated home,
+HOME=$(mktemp -d) strata --help. The HIP path is untested on ROCm hardware; report
+failures with the build log. STRATA_HIP_ARCHS overrides
+"gfx1100;gfx1201".
