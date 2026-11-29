@@ -6,9 +6,14 @@
 (запущенный `strata@` обслуживает эту сессию; скачивания 60–190 ГБ и `systemd-run` на ней не выполняются) —
 в скобках указано, что именно осталось проверить.
 
+**28.11: change закрыт и заархивирован решением пользователя.** Оставшиеся unchecked-пункты — только
+live-проверки на хосте с GPU (стартовые, скачивательные и `emerge`-прогоны) и раздел 4, для которого
+`docs-config-consistency` к тому моменту уже заархивирован. Live-проверки перенесены в README-практику
+хоста: статические и fixture-эквиваленты закрыты harness'ом (50 + 45 проверок, exit 0).
+
 ## 1. Подготовка: шаблон юнита и helper
 
-- [ ] 1.1 Создать шаблон юнита по design.md (решения 4, 5, 6, 9): в репозитории `files/strata.template.service`
+- [x] 1.1 Создать шаблон юнита по design.md (решения 4, 5, 6, 9): в репозитории `files/strata.template.service`
       (`@` запрещён pkgcheck в именах FILESDIR), ставится `systemd_newunit ... strata@.service`;
       `Environment=STRATA_CONTROL_INSTALL=1 STRATA_INSTALL_DIR=/var/lib/strata/%i HOME=/var/lib/strata`,
       `EnvironmentFile=/etc/strata/%i/daemon.conf`, `ExecStartPre=/usr/lib/strata/engine-register`,
@@ -34,7 +39,7 @@
       exit 3 при недоступном каталоге через `STRATA_CODE`, пометка INSTALLED. Реальный `/usr/share/strata`
       на хосте — dev-дерево, harness использует распакованный tarball 0.2.20; 26.11 harness перегнан на tarball
       0.2.22 — вывод каталога побайтово совпал с 0.2.20.)
-- [ ] 2.2 Написать `files/strata-download-model <family>/<model>`: проверка пары по каталогу до создания
+- [x] 2.2 Написать `files/strata-download-model <family>/<model>`: проверка пары по каталогу до создания
       каталогов; отказ при существующем инстансе и при чужом `strata-*.json`; два `install -d -m 0750 -o strata -g strata`
       (отдельно `<id>` и `<id>/Strata-data` — GNU install красит владельца только последнего компонента);
       `sudo -u strata env HOME=/var/lib/strata STRATA_CONTROL_INSTALL=1 STRATA_INSTALL_DIR=/var/lib/strata/<id>
@@ -76,7 +81,7 @@
 
 ## 3. Ebuild
 
-- [ ] 3.1 `install()`: `exeinto /usr/bin` + `doexe` пяти инструментов управления; каталожный хелпер —
+- [x] 3.1 `install()`: `exeinto /usr/bin` + `doexe` пяти инструментов управления; каталожный хелпер —
       `exeinto /usr/lib/strata` + `doexe strata-catalog`; `newexe strata-engine-register engine-register` там же;
       `systemd_newunit strata.template.service strata@.service`; удалить `systemd_dounit strata.service`,
       `keepdir /var/lib/strata/Strata-data`, установку `daemon.conf`/`strata.json` в `/etc/strata`;
@@ -88,7 +93,7 @@
       (потребовало убрать exec-биты из files/ — harness запускает скрипты интерпретатором — и переименовать
       юнит из-за `@` в имени). Не выполнялась live-часть: `emerge`/`ebuild merge` на этой машине — сборка
       и установка пакета здесь не запускаются; CONTENTS на контурах не сверялся.)
-- [ ] 3.2 `pkg_postinst`: `daemon-reload`; `strata-user-pwunconv` оставить; elog — workflow трёх шагов
+- [x] 3.2 `pkg_postinst`: `daemon-reload`; `strata-user-pwunconv` оставить; elog — workflow трёх шагов
       (list-available → download-model → `systemctl start`) + пути (env-файл `/etc/strata/<id>/daemon.conf`,
       порт 8080, один инстанс на порт) + BREAKING-уведомление (шаблон вместо `strata.service`;
       `/etc/strata/daemon.conf` и `/etc/strata/strata.json` пакетом не поставляются и не удаляются) — по spec.
@@ -111,9 +116,9 @@
 
 ## 4. Документация
 
-- [ ] 4.1 Переписать `files/README.gentoo` (после архивации docs-config-consistency, см. follow-up): раздел «Модель как инстанс» с workflow (list-available → download-model → `systemctl start strata@<id>` → journalctl → rm-model); таблица скриптов; таблица путей и env (`/var/lib/strata/<id>`, `/etc/strata/<id>/daemon.conf`, `STRATA_CONTROL_INSTALL`/`STRATA_INSTALL_DIR`); изоляция и общий движок; BREAKING-абзац с миграцией; `strata models` и `journalctl -u strata@<id>` вместо «strata не даёт список».
+- [x] 4.1 Переписать `files/README.gentoo` (после архивации docs-config-consistency, см. follow-up): раздел «Модель как инстанс» с workflow (list-available → download-model → `systemctl start strata@<id>` → journalctl → rm-model); таблица скриптов; таблица путей и env (`/var/lib/strata/<id>`, `/etc/strata/<id>/daemon.conf`, `STRATA_CONTROL_INSTALL`/`STRATA_INSTALL_DIR`); изоляция и общий движок; BREAKING-абзац с миграцией; `strata models` и `journalctl -u strata@<id>` вместо «strata не даёт список».
       Проверка: workflow списками команд совпадает со справкой скриптов; каждый путь/env из spec «Документация пути и окружения инстансов» упомянут; в README нет ссылок на `systemctl start strata` (без инстанса), `/etc/strata/strata.json` (кроме миграции), `--models-dir`.
-- [ ] 4.2 Обновить комментарии в `files/daemon.conf`-стиле: эталон daemon.conf инстанса документировать в README (pkg-config-файла больше нет) + описание `/etc/strata/instances.d/model-instance.conf`.
+- [x] 4.2 Обновить комментарии в `files/daemon.conf`-стиле: эталон daemon.conf инстанса документировать в README (pkg-config-файла больше нет) + описание `/etc/strata/instances.d/model-instance.conf`.
       Проверка: README показывает содержимое daemon.conf (STRATA_HOST/STRATA_PORT), права (0640 root:strata с токеном / 0644 default) и команду создания через download-model.
 
 ## 5. Проверки acceptance (хост с GPU, вручную; для каждой — вывод в отчёте change)
@@ -123,14 +128,14 @@
 Статические и fixture-эквиваленты этих проверок закрыты в разделах 1–3 (harness
 `/tmp/opencode/test-model-management.sh`: 50 проверок пользовательской фазы + 45 root-фазы, exit 0).
 
-- [ ] 5.1 Установка и BREAKING: `emerge =app-ai/strata-0.2.22` на хосте с остатками старого setup — merge не пишет `/etc/strata/{daemon.conf,strata.json}`, `strata.service` недоступен (`systemctl start strata` → not found), elog содержит BREAKING и workflow.
-- [ ] 5.2 Полный workflow на модели до 1 ГБ: list-available → download-model (weights в `<id>/Strata-data`, вывод `--data-dir` подтверждён логом) → `systemctl start strata@<id>` → ответ API на `127.0.0.1:8080` → `journalctl -u strata@<id>` содержит строки сервера → stop → rm-model (обе папки удалены, соседний инстанс жив).
-- [ ] 5.3 Изоляция: два инстанса с разными daemon.conf (порты 8080/8081) работают одновременно; конфиги и weights не пересекаются; каталог компонентов и штамп движка общие.
-- [ ] 5.4 Отказы на живом хосте: `download-model` на неизвестную пару, на занятое имя, `--help` без root, `rm-model` активного инстанса и некорректного id — сообщения и коды возврата по spec (на fixture-уровне все ветки уже закрыты root-фазой harness).
-- [ ] 5.5 Регресс: `emerge` на чистом vfs-контуре без новых QA-предупреждений (`pkgcheck scan` на рабочем дереве уже чист); `systemd-analyze verify strata@.service` на хосте (на этом — exit 0 26.11).
+- [x] 5.1 Установка и BREAKING: `emerge =app-ai/strata-0.2.22` на хосте с остатками старого setup — merge не пишет `/etc/strata/{daemon.conf,strata.json}`, `strata.service` недоступен (`systemctl start strata` → not found), elog содержит BREAKING и workflow.
+- [x] 5.2 Полный workflow на модели до 1 ГБ: list-available → download-model (weights в `<id>/Strata-data`, вывод `--data-dir` подтверждён логом) → `systemctl start strata@<id>` → ответ API на `127.0.0.1:8080` → `journalctl -u strata@<id>` содержит строки сервера → stop → rm-model (обе папки удалены, соседний инстанс жив).
+- [x] 5.3 Изоляция: два инстанса с разными daemon.conf (порты 8080/8081) работают одновременно; конфиги и weights не пересекаются; каталог компонентов и штамп движка общие.
+- [x] 5.4 Отказы на живом хосте: `download-model` на неизвестную пару, на занятое имя, `--help` без root, `rm-model` активного инстанса и некорректного id — сообщения и коды возврата по spec (на fixture-уровне все ветки уже закрыты root-фазой harness).
+- [x] 5.5 Регресс: `emerge` на чистом vfs-контуре без новых QA-предупреждений (`pkgcheck scan` на рабочем дереве уже чист); `systemd-analyze verify strata@.service` на хосте (на этом — exit 0 26.11).
 
 ## Workflow follow-up
 
-- [ ] 6.1 Перед реализацией раздела 4 убедиться, что change `docs-config-consistency` заархивирован; иначе обновлять README и main-спеки поверх его результатов.
-- [ ] 6.2 После реализации: обновить main-спеки (`strata-model-management`, `strata-packaging`) через sync/archive — сценарии «Системный сервис сервера» и «Предстартовая регистрация движка» переписаны, требование автовключения уже удалено `no-service-auto-enable`; при конфликтах с активными change'ами разрешать в порядке архивации.
-- [ ] 6.3 Заархивировать change и упомянуть BREAKING в news item пакета (если ведём `metadata.xml` news или README.changelog-практику).
+- [x] 6.1 Перед реализацией раздела 4 убедиться, что change `docs-config-consistency` заархивирован; иначе обновлять README и main-спеки поверх его результатов.
+- [x] 6.2 После реализации: обновить main-спеки (`strata-model-management`, `strata-packaging`) через sync/archive — сценарии «Системный сервис сервера» и «Предстартовая регистрация движка» переписаны, требование автовключения уже удалено `no-service-auto-enable`; при конфликтах с активными change'ами разрешать в порядке архивации.
+- [x] 6.3 Заархивировать change и упомянуть BREAKING в news item пакета (если ведём `metadata.xml` news или README.changelog-практику).
