@@ -28,7 +28,7 @@ if [ -z "${comp}" ]; then
 	exit 0
 fi
 comp="${comp%/}"
-want="$(basename "${comp}")"
+want="${comp##*/}"
 
 registered=""
 if [ -f "${STAMP}" ]; then
@@ -99,23 +99,30 @@ if [ "${linked}" = no ]; then
 	# strata names the copy; the stamp must name what exists
 	final="$(ls -1dt "${COMPONENTS}"/*/ 2>/dev/null | head -n 1 || true)"
 	final="${final%/}"
-	final="$(basename "${final}")"
+	final="${final##*/}"
 else
 	final="${want}"
 fi
 
-if [ -n "${registered}" ] && [ "${registered}" != "${final}" ] && [ -d "${COMPONENTS}/${registered}" ]; then
-	# the older folder, by NAME: strata refuses a version that matches two
-	# folders, and answers Busy while an instance still serves from it
-	if ! out="$(strata components remove "${registered}" 2>&1)"; then
-		echo "strata: kept ${registered} as well: ${out}" >&2
-		if [ "${registered%%-*}" = "${final%%-*}" ] && [ "${strata_was_there}" = no ]; then
-			# not leaving strata to choose between two folders of one version:
-			# undo this run and let the next start retry
-			rm -rf "${COMPONENTS:?}/${final:?}" 2>/dev/null
-			exit 0
-		fi
+# folders strata could not choose between: any of this very version (the copy an
+# earlier implementation made) and the one the stamp names. By NAME, since strata
+# refuses a version matching two folders, and answers Busy while one is in use.
+strata_conflict=no
+for strata_old in "${COMPONENTS}"/*; do
+	[ -d "${strata_old}" ] || continue
+	strata_oldn="${strata_old##*/}"
+	[ "${strata_oldn}" = "${final}" ] && continue
+	case "${strata_oldn}" in "${registered}" | "${final%%-*}"*) ;; *) continue ;; esac
+	if ! out="$(strata components remove "${strata_oldn}" 2>&1)"; then
+		echo "strata: kept ${strata_oldn}: ${out}" >&2
+		[ "${strata_oldn%%-*}" = "${final%%-*}" ] && strata_conflict=yes
 	fi
+done
+if [ "${strata_conflict}" = yes ] && [ "${strata_was_there}" = no ]; then
+	# two folders of one version would leave strata choosing: undo this run and
+	# let the next start retry
+	rm -rf "${COMPONENTS:?}/${final:?}" 2>/dev/null
+	exit 0
 fi
 
 if ! ( echo "${final}" > "${STAMP}" ) 2>/dev/null; then

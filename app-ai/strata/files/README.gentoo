@@ -9,8 +9,8 @@ Layout
   rm-model} - the host-facing model tools
 * /usr/lib/strata/engine/<version>-linux-x86_64-<backend>/ - engine component
   folder (USE=cuda/hip): the binary, BUILD.json and, with USE=vision, the reader
-* /usr/lib/strata/engine-register - ExecStartPre of strata@.service (registration
-  below); /usr/lib/strata/manifest-refresh recomputes a component's manifest
+* /usr/lib/strata/engine-register - ExecStartPre of strata@.service, building the
+  component folder below out of hard links
 * /etc/strata/instances.d/model-instance.conf - the default env file instances
   are copied from (Configuration updates below)
 
@@ -37,8 +37,7 @@ link is impossible (state on another filesystem) the component is copied, and
 
     strata components engines                # what is registered, in use
     strata components use <folder|newest>    # switch, or pin, no download
-    strata components remove <version>       # drop an old version
-    rm /var/lib/strata/.strata-engine-added  # force re-registration
+    strata components remove <folder>        # drop one; rm the stamp to re-register
 
 The install recomputes the integrity manifest (Portage strips the engine after
 package_engine.py wrote it), so /usr/lib/strata/engine and any folder of links to it
@@ -61,8 +60,7 @@ Overrides go in one /etc/portage/env file:
     STRATA_CUDA_ARCHS="80;120"  # a list of cards instead of this one's
     STRATA_CUDA_PTX=yes         # add PTX for cards not built for
     STRATA_CUDA_HOST_GCC=15     # nvcc host compiler; by default the newest gcc
-                                # the toolkit accepts, whose ceiling its own
-                                # header states - no gcc slot is a dependency
+                                # the toolkit allows - no gcc slot is a dependency
 
 With no GPU visible to pkg_pretend and no STRATA_CUDA_ARCHS the build warns and
 compiles the fallback list 80;86;89;120. CXXFLAGS apply to the whole tree and reach
@@ -87,7 +85,7 @@ model is three steps:
     systemctl start strata@unsloth-ud-q5_k_xl # logs: journalctl -u strata@<id>
 
 The instance id is the name the upstream installer gives the model's run config
-(qwen/Q2_0 -> q2_0, unsloth/UD-Q5_K_XL -> unsloth-ud-q5_k_xl). strata@<id> runs
+(qwen/Q2_0 -> q2_0). strata@<id> runs
 `strata serve --profile
 /var/lib/strata/<id>/strata-<id>.json` with --host and --port from the instance's
 env file, as User=strata with sandboxing, in Control mode
@@ -132,8 +130,7 @@ CUDA note (USE=cuda, sm_120 / RTX 50)
 -------------------------------------
 Engines built with CUDA < 13.0 can crash on long prompts on sm_120 cards (upstream
 engine issues #220, #224). Build against dev-util/nvidia-cuda-toolkit >= 13 (bentoo
-has 13.5) and rebuild: the engine ships its own CUDA runtime libs, so a toolkit
-upgrade does not break it.
+has 13.5) and rebuild: the engine ships its own CUDA runtime libs.
 
 Minimum NVIDIA driver
 ---------------------
@@ -166,6 +163,5 @@ Other Strata installs and HIP
 -----------------------------
 The CLI shares ~/.local/share/strata with desktop/standalone installs and a newer CLI
 migrates instance configs on sight: smoke the package in an isolated home,
-HOME=$(mktemp -d) strata --help. The HIP path is untested on ROCm hardware; report
-failures with the build log. STRATA_HIP_ARCHS overrides
-"gfx1100;gfx1201".
+HOME=$(mktemp -d) strata --help. The HIP path is untested on ROCm hardware.
+STRATA_HIP_ARCHS overrides "gfx1100;gfx1201".
