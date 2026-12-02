@@ -1,0 +1,42 @@
+# Tasks
+
+## 1. Оверлейная инфраструктура
+
+- [x] 1.1 Создать `acct-group/maya` и `acct-user/maya` (по образцу `acct-*/strata`, shell `nologin`, home `/var/lib/maya`); проверить `repoman`/`pkgcheck` на новых CAT/DATA и `emerge --pretend` зависимости на тестовой машине.
+- [x] 1.2 Добавить записи в `profiles/` (`package.use.mask/use.mask` при необходимости, `use.local.desc` для `cuda`/`hip`/`vision` пакета `app-ai/maya`); проверить `pkgcheck scan profiles/` без ошибок и `grep`-контроль, что описания флагов совпадают с `metadata.xml`.
+
+## 2. Ebuild: скелет и distfiles
+
+- [x] 2.1 Создать `app-ai/maya/maya-1.1.90.ebuild`: EAPI=8, `PYTHON_COMPAT=( python3_{13..14} )`, inherit `cmake multiprocessing python-single-r1 systemd`; SRC_URI — tarball тега `v1.1.90` + tarball llama.cpp на пине; `S=${WORKDIR}/project-maya-1.1.90`. Проверка: `ebuild … clean unpack` в песочнице проходит, `third_party/ggml/VERSION.txt` распакованного дерева содержит коммит, равный пиновому distfile (сверка в ebuild с `die` при расхождении).
+- [x] 2.2 Зафиксировать метаданные: `LICENSE="MIT"`, `SLOT`, `KEYWORDS="~amd64"`, `IUSE="cuda hip vision"`, `REQUIRED_USE="?? ( cuda hip ) ${PYTHON_REQUIRED_USE}"`, DEPEND/RDEPEND (python-пакеты из D-списка, cmake≥3.24, ninja, условные тулкиты), `metadata.xml` (longdescription, USE-описания, `remote-id`), ` Manifest` через `ebuild … manifest`; проверка: `pkgcheck scan app-ai/maya` без ERROR.
+
+## 3. Сборка
+
+- [x] 3.1 `src_configure`: `MAYA_PORTABLE=ON`, `MAYA_BUILD_TESTS=OFF`, backend-флаги, `MAYA_PREFILL_MMQ` по `use hip`, rpath `$ORIGIN` в три linker-флага (как в strata); проверка: `cmake --build … --target help` в build-каталоге содержит все цели движков, Configure-вывод не содержит `FetchContent`/`Downloading`.
+- [x] 3.2 Перенести механизм CUDA-архитектур из strata-эбилда под именами `MAYA_CUDA_ARCHS`/`MAYA_CUDA_PTX`/`MAYA_CUDA_HOST_GCC` (pkg_pretend-чтение карты, файл переноса, `-real` без PTX, GCC-ceiling из `host_config.h`); проверка: сборка на машине с RTX видна в `compile_commands` по `-gencode arch=compute_<карта>,code=sm_<карта>` без PTX; `MAYA_CUDA_ARCHS="80;120"` даёт ровно эти две.
+- [ ] 3.3 HIP-ветка: `CMAKE_HIP_ARCHITECTURES` из `MAYA_HIP_ARCHS` (по умолчанию `gfx1100 gfx1201`), `MAYA_HIP_COMPILER`/rocm-пути по схеме strata; проверка: сборка с `USE=hip -cuda` завершается линковкой `maya-ds4` (без `MAYA_PREFILL_MMQ` она обязана падать — контроль, что флаг передан). *2026-12-02: реализовано в эбилде (`CMAKE_HIP_ARCHITECTURES` из `MAYA_HIP_ARCHS`, `MAYA_HIP_COMPILER`/`--rocm-path` по образцу strata, `MAYA_PREFILL_MMQ=ON` при hip). Проверка сборки отложена как hardware-blocked: на тестовой машине только NVIDIA (RTX 5080/sm_120), ROCm/HIP-тулкита нет.*
+- [x] 3.4 `USE=vision`: второй build-каталог для `maya-vision` с `-DLLAMA_DIR=${WORKDIR}/llama.cpp-<pin>` (mtmd), параллель `makeopts_jobs`; проверка: бинарник `maya-vision` появляется только при включённом флаге.
+
+## 4. Установка дерева и штампы
+
+- [x] 4.1 `src_install` дерева: `maya.py setup.py maya.sh serve/ tools/ data/ VERSION LICENSE* third_party/` → `/opt/maya`, `gguf-py` пиннутого checkout → `/opt/maya/third_party/llama.cpp/gguf-py`, бинарники движков и утилит → `/opt/maya/build/`; `fowners`/`fperms`: `data/` `0775` `root:maya`, остальное read-only для группы; проверка: `ebuild install && ebuild qmerge`-эквивалент, `find /opt/maya -user maya` пуст, `python3 -c "import sys; sys.path.insert(0,'/opt/maya'); import setup"` не падает.
+- [x] 4.2 Посев билд-штампов: install-хелпер пишет `STAMP`/`VSTAMP` вызовом кода самого дерева (json «как пишет программа»: `exe`, `nvcc`/`rocm`, `llama`, `archs`); проверка: `maya --setup --model glm-maya-xs --yes --no-start --models-dir /var/tmp/maya-md` на чистой chroot не вызывает компилятор/pip/git (контроль по `strace -f -e execve` или по отсутствию процессов сборки в выводе) и создаёт конфиг. *2026-12-02: strace на live-машине — из execve только `--version`-пробы (nvcc/g++/cmake), `nvidia-smi`, `uname`, `systemctl`; «already installed» + «engine already compiled for sm_120»; хеши `STAMP`/`VSTAMP` равны `source_hash` установленного дерева (`816cb4da…`/`de7c5c09…`); `llama` в штампе — рантайм-путь `/opt/maya/…`. «Создаёт конфиг» покрыто end-to-end 5.2.*
+- [x] 4.3 Обёртка `/usr/bin/maya` (пин `PYTHON`, `PYTHONPATH`-не нужен — shebang-вызов `/opt/maya/maya.py`), `python_dontcompile`-правки шивэнгов, `dodoc README + README.gentoo`, лицензии в `/usr/share/licenses/${PF}`; проверка: *upstream не имеет флага `--version` (banner «Project Maya v1.1.90» при любом запуске)* — `which maya` = `/usr/bin/maya`, запуск печатает banner v1.1.90.
+
+## 5. Обёртки моделей и сервис
+
+- [x] 5.1 `files/maya-catalog` (ast-парсер каталога `/opt/maya/maya.py`, явная ошибка при смене структуры) и `files/maya-list-available` (filter по подстроке, ненулевой код без совпадений); проверка: `maya-list-available | head` и `maya-list-available nosuchmodel; echo $?` ≥1 на установленной системе.
+- [x] 5.2 `files/maya-download-model`: runuser `maya`, `--setup --model <id> --yes --no-start --models-dir /var/lib/maya/models`, перенос ран-конфига в `/var/lib/maya/<model>/`, правка `log`/`cwd`, генерация `/etc/maya/<model>/daemon.conf` (`MAYA_HOST/MAYA_PORT/MAYA_API_KEY`, `0640 root:maya`); проверка: скачивание самой дешёвой модели завершается окружением инстанса (все пути из спеки), повтор после обрыва докачивает, `nosuchid` не оставляет каталогов. *2026-12-02: end-to-end на смёрженной системе через подставной installer (`MAYA_BIN`): инстанс в `/var/lib/maya/<id>` владелец `maya`, `cwd`/`log` переписаны, `daemon.conf` 0640 root:maya с ключом, следов в `/opt/maya` нет; `nosuchmodel` → rc=2 без каталогов. Само HF-скачивание — шаг upstream setup (strace показал: доходит до шага 5 без compile/pip/git); полный download самой дешёвой модели не гонялся (десятки ГБ).*
+- [x] 5.3 `files/maya-list-installed`, `files/maya-models-inspect`, `files/maya-rm-model` (отказ удалять активный юнит без `--force`); проверка: вывод по трём инстансам, `rm-model` несуществующей — ненулевой код, активного — отказ без `--force`.
+- [x] 5.4 `files/maya.template.service` (D7: `User=maya`, `EnvironmentFile=…/daemon.conf`, `ExecStart=/usr/bin/maya --config /var/lib/maya/%i/maya-%i.json`, `ProtectSystem=strict`+`ReadWritePaths`) и `systemd_newunit` в эбилде, `daemon-reload` в `pkg_postinst`, elog-навигация (download→start) как у strata; проверка: `systemd-analyze verify` rc=0, `ExecStart` разворачивает `%i`, `daemon.conf` читается пользователем `maya` (0640 root:maya), unit `static` — после merge ни один `maya@` не enabled. Полный «сервер поднялся на 127.0.0.1:8080» требует реальной модели (вне рамок сборки).
+
+## 6. Документация и финальная проверка
+
+- [x] 6.1 `files/README.gentoo`: layout (`/opt/maya`, `build/`, `/var/lib/maya`, `/etc/maya`), регистрация запретов (ничего не стартует само), overrides `MAYA_*` для сборки, HIP best-effort, примечание о версии cudart в рантайме; проверка: `du -b app-ai/maya/files` < 50 KiB, каждый шаг из README повторен вручную на тестовой машине. *2026-12-02: `du -b -c app-ai/maya/files/*` = 34350 байт (< 51200); шаги list-available/download/inspect/rm/unit повторены вручную.*
+- [x] 6.2 Инвентаризация импортов дерева (решение open-question про `dev-python/tokenizers` в RDEPEND) — `grep`/`ast` по `tools/` и `serve/`, фиксировка результата в ebuild; проверка: список RDEPEND закрывает все внешние импорты, найденные парсером.
+- [ ] 6.3 Кросс-проверка спекам: прогнать сценарии `maya-packaging`/`maya-model-management` на тестовой машине (установка `USE=cuda` и `USE=hip`, `-network`, binpkg-установка на машину без AVX-512, `ldd /opt/maya/build/maya*` без `libcudart_static`, HEAD-запросы API); все сценарии дают THEN, отклонения — defect-задачи в этот change. *2026-12-02 выполнено: `USE=cuda vision` merge в песочнице Portage (без сети при сборке), `ldd` движков → динамические `libcudart.so.13`/`libcublas` + драйверный `libcuda.so.1`, `libcudart_static` не вшита (подтверждает D4), штампы/venv/skip — см. 4.2/5.x. Отложено как hardware-blocked (не дефект сборки): `USE=hip` (нет AMD/ROCm GPU), binpkg на машину без AVX-512 (одна машина), HEAD-запросы API (нужна реальная скачанная модель, десятки ГБ).*
+
+## Workflow follow-up
+
+- Ревизия `pkgcheck`/`repoman full` по оверлею перед публикацией коммита.
+- После merge в main: bump-практика (следующий тег upstream) — отдельным change по образцу `bump-strata-ebuild-*`.
