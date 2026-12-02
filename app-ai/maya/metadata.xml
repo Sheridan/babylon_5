@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>gorlov.maxim@gmail.com</email>
+		<name>Горлов Максим</name>
+	</maintainer>
+	<longdescription>Project Maya runs the biggest open MoE models (GLM-5.3-Flash,
+	DeepSeek-V4.1-Flash, MiniMax-M3.1-Flash, Hy4-Flash, Ling-3.2-air, Inkling 2)
+	on local GPUs: per-model C++ engines that keep the hot experts in VRAM and
+	RAM and read the rest from NVMe, a browser dashboard and an OpenAI- and
+	Anthropic-compatible API. The package pre-builds the engines and seeds the
+	upstream build stamps, so the setup only downloads models. The HIP/Radeon
+	side is best-effort: upstream validates new releases on NVIDIA first.</longdescription>
+	<use>
+		<flag name="cuda">Build the CUDA inference engines for NVIDIA GPUs</flag>
+		<flag name="hip">Build the ROCm/HIP inference engines for AMD GPUs</flag>
+		<flag name="vision">Build the image reader maya-vision for the multimodal web UI</flag>
+	</use>
+	<upstream>
+		<remote-id type="github">mw00/project-maya</remote-id>
+	</upstream>
+</pkgmetadata>

@@ -1,0 +1,50 @@
+[Unit]
+Description=Project Maya local LLM server (model %i)
+Documentation=file:///usr/share/doc/app-ai/maya/README.gentoo
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=maya
+Group=maya
+# One installed model per instance: the run config maya-download-model moved
+# below /var/lib/maya defines the model, the engine binary and the log, and
+# the server keeps its own state (shared settings, token savings) next to
+# that config - never in the shared tree. The engine pins nearly all free
+# RAM for its expert tier while it runs (upstream's own note): start one
+# model per PC, on one port.
+Environment=HOME=/var/lib/maya
+# address/port/API key of this instance; optional HF_TOKEN and proxy settings
+# also belong here. 0640 root:maya: the service reads it as User=maya, the
+# group bit allows that without making the file world-readable
+EnvironmentFile=/etc/maya/%i/daemon.conf
+# --port/--host override the config at start; the key the dashboard and both
+# APIs (OpenAI at /v1, Anthropic at /v1/messages) demand comes from the file
+ExecStart=/usr/bin/maya --config /var/lib/maya/%i/maya-%i.json --host ${MAYA_HOST} --port ${MAYA_PORT} --api-key ${MAYA_API_KEY}
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+# the instance directory holds everything the server writes: model state,
+# logs, its token-savings ledger; the shared tree adds exactly one folder
+# the server measures into (data/, group-writable by the package)
+ReadWritePaths=/var/lib/maya /opt/maya/data
+StateDirectory=maya
+SupplementaryGroups=video render
+# a serving model is useless without a timeout - a wedged engine must not
+# hold the unit forever; a model's first start loads experts for a while,
+# so only the stop side is bounded
+TimeoutStopSec=60
+# the engine reads its weights straight from NVMe under memory pressure
+# (the experts tier); letting the OOM killer take the whole system down
+# instead is the opposite of the point
+OOMPolicy=stop
+
+# Deliberately no [Install] section: the template cannot be enabled as such,
+# and instances are never started or enabled automatically - serving the
+# host stays a three-step act of explicit consent (see README.gentoo).

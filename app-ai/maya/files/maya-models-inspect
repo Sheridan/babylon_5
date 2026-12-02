@@ -1,0 +1,86 @@
+#!/bin/bash
+# Everything one wants to know about one maya@<id> instance before starting
+# it, or while debugging it.
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+usage: maya-models-inspect <id>
+
+Shows one installed instance: its catalog entry (model, tier, download size)
+when the id is still offered, the run config's engine/model/context/port,
+the instance's files with their sizes, the last lines of the engine's log,
+and the unit's state. For a model that is NOT installed yet it prints the
+catalog entry and the download it would take.
+EOF
+}
+
+case "${1:-}" in
+	-h | --help)
+		usage
+		exit 0
+		;;
+esac
+[[ $# -eq 1 && $1 != -* ]] || { usage >&2; exit 2; }
+id="$1"
+
+lib="${MAYA_LIB:-/var/lib/maya}"
+etc="${MAYA_ETC:-/etc/maya}"
+catalog="${MAYA_CATALOG:-/usr/lib/maya/maya-catalog}"
+
+if [[ -x ${catalog} ]] && cat_entry="$( "${catalog}" show "${id}" 2>/dev/null)"; then
+	echo "== catalog"
+	echo "${cat_entry}"
+fi
+
+dir="${lib}/${id}"
+cfg="${dir}/maya-${id}.json"
+if [[ -f ${cfg} ]]; then
+	echo "== instance ${dir}"
+	python3 - "${cfg}" <<'PYEOF'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as handle:
+    cfg = json.load(handle)
+args = cfg.get("args") or []
+ctx = next((a.split(" ", 1)[1] for a in args if a.startswith("--max-context")), "?")
+print(f"engine={cfg.get('exe', '?')}")
+print(f"backend={cfg.get('backend', 'cuda')}")
+print(f"model={cfg.get('model_name', '?')}")
+print(f"context={ctx}")
+print(f"gpus={cfg.get('gpu')}")
+print(f"cwd={cfg.get('cwd')}")
+print(f"log={cfg.get('log')}")
+inst = cfg.get("installer") or {}
+print(f"models_dir={inst.get('models_dir', '?')}")
+print(f"quant={inst.get('quant', '?')}")
+PYEOF
+	if [[ -f ${etc}/${id}/daemon.conf ]]; then
+		echo "== ${etc}/${id}/daemon.conf (values; the key stays hidden)"
+		sed -E 's/^(MAYA_API_KEY=).*/\1<set>/' "${etc}/${id}/daemon.conf" | grep -v '^#' || true
+	fi
+	echo "== files"
+	du -sh "${dir}" 2>/dev/null || true
+	ls -lh "${dir}" | tail -n +2 | head -10 || true
+	if command -v systemctl >/dev/null 2>&1; then
+		echo "== unit"
+		printf 'active=%s enabled=%s\n' \
+			"$(systemctl is-active "maya@${id}" 2>/dev/null || true)" \
+			"$(systemctl is-enabled "maya@${id}" 2>/dev/null || true)"
+	fi
+	log="$(python3 - "${cfg}" <<'PYEOF' 2>/dev/null || true
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as handle:
+    print((json.load(handle).get("log") or ""))
+PYEOF
+)"
+	if [[ -n ${log} && -f ${log} ]]; then
+		echo "== last 20 log lines (${log})"
+		tail -n 20 "${log}" || true
+	fi
+elif [[ -d ${dir} ]]; then
+	echo "== ${dir} exists but holds no maya-${id}.json: an interrupted download"
+	echo "   resume it: maya-download-model ${id}; remove it: maya-rm-model ${id}"
+else
+	echo "no instance '${id}' below ${lib} (installed: maya-list-installed; offered: maya-list-available)" >&2
+	exit 2
+fi

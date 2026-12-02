@@ -1,0 +1,70 @@
+#!/bin/bash
+# One line per maya@<id> instance the host has installed.
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+usage: maya-list-installed
+
+Lists every Maya instance below /var/lib/maya (created by
+maya-download-model): the maya@<id> unit to start it, the address and port
+from its /etc/maya/<id>/daemon.conf, whether the unit is running, the model
+its run config serves and the space its files take. An interrupted download
+shows as "incomplete" (resume it with maya-download-model <id>, remove it
+with maya-rm-model <id>).
+
+Any user can run it; systemctl's state is shown when reachable.
+EOF
+}
+
+case "${1:-}" in
+	-h | --help)
+		usage
+		exit 0
+		;;
+esac
+
+lib="${MAYA_LIB:-/var/lib/maya}"
+etc="${MAYA_ETC:-/etc/maya}"
+
+printf '%-24s %-22s %-8s %-22s %8s %s\n' ID LISTEN RUNTIME MODEL SIZE STATE
+shopt -s nullglob
+found=0
+for dir in "${lib}"/*/; do
+	id="$(basename "${dir}")"
+	[[ ${id} == models ]] && continue   # (a stray shared folder, not an instance)
+	cfg="${dir}maya-${id}.json"
+	found=1
+	if [[ ! -f ${cfg} ]]; then
+		printf '%-24s %-22s %-8s %-22s %8s %s\n' "${id}" "-" "-" "-" \
+			"$(du -sh "${dir}" 2>/dev/null | cut -f1)" "incomplete"
+		continue
+	fi
+	# the instance's own env file decides host/port (the unit's EnvironmentFile)
+	host=127.0.0.1 port=8080
+	if [[ -f ${etc}/${id}/daemon.conf ]]; then
+		host="$(sed -n 's/^MAYA_HOST=//p' "${etc}/${id}/daemon.conf" | tail -n 1)"
+		port="$(sed -n 's/^MAYA_PORT=//p' "${etc}/${id}/daemon.conf" | tail -n 1)"
+	fi
+	[[ -n ${host} && -n ${port} ]] || { host=127.0.0.1; port=8080; }
+	runtime="-"
+	if command -v systemctl >/dev/null 2>&1; then
+		runtime="$(systemctl is-active "maya@${id}" 2>/dev/null || true)"
+		[[ ${runtime} == inactive && $(systemctl is-enabled "maya@${id}" 2>/dev/null || true) == enabled ]] &&
+			runtime="enabled"
+		[[ -n ${runtime} ]] || runtime="-"
+	fi
+	model="$(python3 - "${cfg}" <<'PYEOF' 2>/dev/null || echo "?"
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as handle:
+    cfg = json.load(handle)
+print(cfg.get("model_name") or (cfg.get("installer") or {}).get("quant") or "?")
+PYEOF
+)"
+	printf '%-24s %-22s %-8s %-22s %8s %s\n' "${id}" "${host}:${port}" "${runtime}" \
+		"${model}" "$(du -sh "${dir}" 2>/dev/null | cut -f1)" "installed"
+done
+
+if [[ ${found} == 0 ]]; then
+	echo "(no instances yet: maya-list-available, then maya-download-model <id>)"
+fi

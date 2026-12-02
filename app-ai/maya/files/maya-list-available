@@ -1,0 +1,82 @@
+#!/bin/bash
+# List the catalog models a host can install as maya@<id> service instances,
+# marking what is already installed. The catalog itself is read by maya-catalog.
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+usage: maya-list-available [filter]
+
+Lists the setup ids the installed app-ai/maya offers, as read from its own
+catalog (tools/maya_quants.py + maya.py), so the list matches this machine
+exactly:
+
+    ID           what maya-download-model takes; the maya@<id> instance it
+                 creates; maya-list-available <filter> narrows by id, family
+                 or model name (e.g. "glm", "hy4", "inkling")
+    FAMILY       the model family (glm, deepseek, minimax, hy4, ling, qwen,
+                 ik2 = Inkling 2)
+    MODEL        the model the quant is made from
+    TIER         Maya's size class (XS/S/M/L: the routed experts' bits) or
+                 the file set for the downloads that are not Maya quants
+    DOWNLOAD     weights size in GB ("?" = the catalog names no number: the
+                 setup prints the exact size before downloading)
+    INSTALLED    yes = ready to start; partial = a directory exists without a
+                 finished config, re-run maya-download-model to resume
+
+Next steps for one line:
+
+    maya-models-inspect <id>        what one instance costs and holds
+    maya-download-model <id>
+    systemctl start maya@<id>
+
+Reads only the installed package and Maya's state directory - any user can
+run it, no root needed. Models run on NVIDIA (and AMD on Linux); a model's
+model card names its own license, which the download accepts upstream.
+EOF
+}
+
+case "${1:-}" in
+	-h | --help)
+		usage
+		exit 0
+		;;
+esac
+filter="${1:-}"
+[[ $# -le 1 && (${filter} != -* || -z ${filter}) ]] || {
+	echo "maya-list-available: expected at most one filter word (see --help)" >&2
+	exit 2
+}
+
+catalog="${MAYA_CATALOG:-/usr/lib/maya/maya-catalog}"
+lib="${MAYA_LIB:-/var/lib/maya}"
+[[ -x ${catalog} ]] || {
+	echo "maya-list-available: ${catalog} is missing - app-ai/maya does not seem to be installed" >&2
+	exit 1
+}
+
+# one TAB-separated line per setup id: id family model tier download_gb about
+if ! rows="$( "${catalog}" models ${filter:+"${filter}"} 2>&1 )"; then
+	echo "maya-list-available: ${rows}" >&2
+	exit 2
+fi
+
+printf '%-24s %-9s %-24s %-13s %8s %s\n' ID FAMILY MODEL TIER DOWNLOAD INSTALLED
+while IFS=$'\t' read -r id family model tier dl _; do
+	[[ -n ${id} ]] || continue
+	installed=""
+	if [[ -f ${lib}/${id}/maya-${id}.json ]]; then
+		installed="yes"
+	elif [[ -d ${lib}/${id} ]]; then
+		installed="partial"
+	fi
+	printf '%-24s %-9s %-24s %-13s %8s %s\n' \
+		"${id}" "${family}" "${model}" "${tier}" "${dl}" "${installed}"
+done <<<"${rows}"
+
+cat <<EOF
+
+Sizes are the catalog's own numbers (GB); the setup always shows the exact
+sum before the first byte. Install a line:
+    maya-download-model <id>
+EOF

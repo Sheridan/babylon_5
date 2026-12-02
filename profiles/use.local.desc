@@ -2,3 +2,6 @@ app-ai/strata:cuda - Build the CUDA inference engine for NVIDIA GPUs
 app-ai/strata:hip - Build the ROCm/HIP inference engine for AMD GPUs
 app-ai/strata:vision - Build the image reader for the multimodal web UI, installed next to the engine component
 app-ai/strata:monitor - Enable the textual based strata monitor TUI
+app-ai/maya:cuda - Build the CUDA inference engines for NVIDIA GPUs
+app-ai/maya:hip - Build the ROCm/HIP inference engines for AMD GPUs
+app-ai/maya:vision - Build the image reader maya-vision for the multimodal web UI

@@ -1,0 +1,99 @@
+Project Maya in the babylon_5 overlay
+=====================================
+
+Layout
+------
+* /usr/bin/maya - wrapper running /opt/maya/maya.py with the built Python
+  (the venv .venv below the tree pins it; pip is never involved)
+* /opt/maya - the upstream tree: maya.py, serve/, tools/, the engine sources
+  (upstream fingerprints them at every --setup) and the pinned ggml
+* /opt/maya/build/maya{,-ds4,-mm3,-hy4,-ik2,-ling} - the engines, compiled by
+  Portage at merge time and stamped as upstream's own builds
+* /opt/maya/build-vision/bin/maya-vision - USE=vision picture reader
+* /opt/maya/data/ - the one folder the server may write in the tree
+  (root:maya, 0775: its hy4/ik2 measurement files)
+* /var/lib/maya/<id>/ - one instance per model (models/, maya-<id>.json run
+  config, log) - owner maya
+* /etc/maya/<id>/daemon.conf - MAYA_HOST/MAYA_PORT/MAYA_API_KEY of the unit
+* /usr/bin/maya-{list-available,download-model,list-installed,models-inspect,
+  rm-model} - the host-facing model tools; /usr/lib/maya/maya-catalog is
+  their catalog helper (parses the upstream catalog, runs nothing)
+
+Serving a model (systemd)
+-------------------------
+Nothing is enabled or started by the merge: a web server on this machine is
+an explicit decision, and a running model pins nearly all free RAM for its
+expert tier (upstream's own warning). Three steps:
+
+    1. maya-list-available [filter]   - what can be installed (GB shown)
+    2. maya-download-model <id>       - download + instance (tens of GB,
+                                        resumable; --yes for scripting)
+    3. systemctl start maya@<id>      - logs: journalctl -u maya@<id>
+
+Address/port/key live in /etc/maya/<id>/daemon.conf (one port 8080 holds one
+running instance - give the next one another MAYA_PORT). Installed:
+maya-list-installed; details: maya-models-inspect <id>; remove:
+maya-rm-model <id>. Models are not shipped with the package.
+
+No compiling, no pip, no downloads except models
+------------------------------------------------
+Upstream's --setup compiles the engines, pip-installs into a .venv and
+fetches the pinned llama.cpp when those are missing. The ebuild does all
+three at merge time: the engines are built and stamped with the program's
+own fingerprint (build/MAYA-BUILD.json), the venv ships pip-free with the
+upstream "packages installed" stamp seeded from the RDEPENDs, and the ggml +
+gguf-py of the pinned commit live in /opt/maya/third_party/llama.cpp. A
+stamped system therefore only ever downloads models. When the stamp does not
+match (a different GPU was added, a binpkg moved to another CPU class),
+Maya would fall back to compiling; that needs a compiler, CUDA toolkit and
+network - rebuild the package on the machine instead (it stamps itself), or
+MAYA_CUDA_ARCHS in /etc/portage/env/ before the merge:
+
+    app-ai/maya maya-build.conf
+    MAYA_CUDA_ARCHS="80;120"   # a list of cards instead of this one's
+    MAYA_CUDA_PTX=yes         # add PTX for cards not built for
+    MAYA_CUDA_HOST_GCC=15     # nvcc host compiler; default: the newest gcc
+                              # the toolkit allows - no gcc slot is a dependency
+
+The runtimes the engines link against (libcudart/libcublas from
+dev-util/nvidia-cuda-toolkit, ROCm under USE=hip) are runtime dependencies:
+the same machine that builds must serve, and the toolkit must stay at or
+above the version range the engines were built against.
+
+Not the upstream entry points
+-----------------------------
+Use /usr/bin/maya. ./maya.sh and START-MAYA.bat belong to the upstream git
+checkout flow: maya.sh rebuilds .venv WITH pip (system Python refuses
+global pip, the venv is allowed to, and the result duplicates the Portage
+packages). The dashboard's "About and updates" page and git-pull updates
+would also take the tree out of Portage's hands: bump the package instead.
+
+Engine notes
+------------
+* USE=cuda builds for this PC's card (pkg_pretend reads its compute
+  capability); SASS only, no PTX, unless MAYA_CUDA_PTX=yes. maya-ling needs
+  sm_70+ and is simply absent on older cards.
+* USE=hip is best-effort: upstream validates new releases on NVIDIA first.
+  MAYA_HIP_ARCHS="gfx1100;gfx1201" selects the targets (the build always
+  passes MAYA_PREFILL_MMQ=ON, without which the HIP tree does not link).
+* ggml is built with the AVX2 baseline (MAYA_PORTABLE=ON), so a binary
+  package runs on any x86-64 with AVX2; Maya's own AVX-512 kernels dispatch
+  at run time either way. -march=native in CXXFLAGS still speeds up Maya's
+  own code on this machine.
+* USE=vision adds maya-vision (llama.cpp's mtmd + Maya's towers); without
+  it the dashboard serves text only.
+* The tree is Python SLOT'd through the venv symlink: after a
+  dev-lang/python upgrade, rebuild app-ai/maya (or the wrapper's interpreter
+  disappears with the old slot).
+
+Sizes and licenses
+------------------
+Model files (tens to hundreds of GB) download from Hugging Face at the
+operator's word; each model's own license applies to it. The package itself
+is MIT; the repository's LICENSE.* texts are the model licenses' copies,
+installed as documentation.
+
+The deepseek-* setups need the Python module "tokenizers" (the Engram token
+map); it has no ebuild in ::gentoo or ::guru yet, so those downloads stop at
+the installer's package step before any traffic. GLM, MiniMax, Hy4, Ling and
+Inkling 2 are unaffected.

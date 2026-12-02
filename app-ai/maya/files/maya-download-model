@@ -1,0 +1,242 @@
+#!/bin/bash
+# Install a catalog model as a maya@<id> service instance: download through
+# Maya's own headless setup, move the run config into the instance directory
+# and prepare the per-instance env file the unit reads.
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+usage: maya-download-model [-y|--yes] <setup-id>
+
+Installs a catalog model as a service instance (downloads are tens of GB;
+see maya-list-available for the ids and their sizes):
+
+    /var/lib/maya/<id>/models          model files (instance state)
+    /var/lib/maya/<id>/maya-<id>.json  the run config the unit starts from
+    /var/lib/maya/<id>/*.log           the server's log (config's "log")
+    /etc/maya/<id>/daemon.conf         address/port/API key of this instance
+                                       (default MAYA_PORT=8080; a second
+                                       instance needs another port - one
+                                       port, one running instance)
+
+The download runs through Maya's own installer (maya --setup --yes --no-start
+--models-dir ...), the upstream headless mode: it lists every download before
+starting it, resumes an interrupted one, and - the engines were compiled at
+merge time and stamped - compiles nothing and pip-installs nothing. The setup
+names its run config after the model family; the script moves it to
+maya-<id>.json below the instance directory and rewrites its log and cwd
+fields, so the instance keeps all server state out of the shared tree
+(/usr/lib/maya's maya@.service starts exactly this file).
+
+An unknown id is refused before anything is created. Re-running the command
+for a half-installed model RESUMES the interrupted download; an installed
+model is refused - remove it with maya-rm-model first if you mean to
+reinstall.
+
+-y, --yes   no confirmation prompt (for scripting; the installer's own --yes
+            answers its questions with their recommended defaults)
+
+Runs as root: the instance lives below /var/lib/maya and everything created
+belongs to the service user maya. Maya's setup writes its config into the
+shared tree while it works (the tree is root-owned - the service never
+writes there), which is why this runs as root and relocates afterwards.
+EOF
+}
+
+yes=0
+target=""
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		-y | --yes) yes=1 ;;
+		-h | --help)
+			usage
+			exit 0
+			;;
+		-*)
+			echo "maya-download-model: unknown option: $1 (see --help)" >&2
+			exit 2
+			;;
+		*)
+			[[ -z ${target} ]] || {
+				echo "maya-download-model: one target at a time" >&2
+				exit 2
+			}
+			target="$1"
+			;;
+	esac
+	shift
+done
+[[ -n ${target} ]] || {
+	usage >&2
+	exit 2
+}
+
+code="${MAYA_CODE:-/opt/maya}"
+lib="${MAYA_LIB:-/var/lib/maya}"
+etc="${MAYA_ETC:-/etc/maya}"
+catalog="${MAYA_CATALOG:-/usr/lib/maya/maya-catalog}"
+maya_bin="${MAYA_BIN:-/usr/bin/maya}"
+service_user="${MAYA_SERVICE_USER:-maya}"
+
+# The catalog is the only thing that knows which setup ids exist; refuse an
+# unknown id BEFORE creating any directory.
+[[ -x ${catalog} ]] || {
+	echo "maya-download-model: ${catalog} is missing - app-ai/maya does not seem to be installed" >&2
+	exit 1
+}
+if ! id="$( "${catalog}" id "${target}" 2>/dev/null)"; then
+	echo "maya-download-model: '${target}' is not an offered model (see maya-list-available)" >&2
+	exit 2
+fi
+
+if [[ ${EUID} -ne 0 ]]; then
+	echo "maya-download-model: must run as root (writes ${lib:?} and ${etc:?})" >&2
+	exit 1
+fi
+[[ -x ${maya_bin} && -d ${code} ]] || {
+	echo "maya-download-model: ${maya_bin} or ${code} is missing - app-ai/maya does not seem to be installed" >&2
+	exit 1
+}
+
+dir="${lib}/${id}"
+models_dir="${dir}/models"
+cfg="${dir}/maya-${id}.json"
+
+if [[ -f ${cfg} ]]; then
+	echo "maya-download-model: instance '${id}' is already installed (${cfg})" >&2
+	echo "  remove it first with maya-rm-model ${id} if you mean to reinstall" >&2
+	exit 1
+fi
+resume=0
+[[ -d ${dir} ]] && resume=1
+
+if [[ ${resume} == 1 ]]; then
+	echo "resuming the interrupted download of ${id} into ${models_dir}"
+elif [[ ${yes} != 1 ]]; then
+	read -rp "Download ${id} into ${models_dir}? [y/N] " reply
+	[[ ${reply,,} == y* ]] || exit 1
+fi
+
+# The env file may already carry a Hugging Face token the operator set; sudo
+# would strip the caller's env, so the token travels as an explicit assignment.
+token_args=()
+if [[ -f ${etc}/${id}/daemon.conf ]]; then
+	file_token="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}HF_TOKEN=//p' "${etc}/${id}/daemon.conf" | tail -n 1 | tr -d '"')"
+	[[ -n ${file_token} ]] && token_args=(env "HF_TOKEN=${file_token}")
+elif [[ -n ${HF_TOKEN:-} ]]; then
+	token_args=(env "HF_TOKEN=${HF_TOKEN}")
+fi
+
+# The config the setup writes this run is the one that appears in the tree;
+# remember what was there before, so an interrupted run's leftovers can never
+# be mistaken for this instance's file.
+marker="${T:-/tmp}/maya-download-marker"
+touch "${marker}"
+
+install -d -m 0750 -o "${service_user}" -g "${service_user}" "${dir}"
+install -d -m 0750 "${models_dir}"
+
+# Maya's own headless setup, from the shared tree (it derives every path from
+# where maya.py lives): download + pack + write maya-<stem>.json, start nothing.
+if ! env "HOME=${lib}" "${token_args[@]+"${token_args[@]}"}" \
+	"${maya_bin}" --setup --model "${id}" --yes --no-start --models-dir "${models_dir}"; then
+	echo "maya-download-model: the setup failed; see its output above" >&2
+	echo "  re-running this script resumes an interrupted download" >&2
+	[[ -d ${models_dir} && -n "$(ls -A "${models_dir}" 2>/dev/null)" ]] || rm -rf -- "${dir}"
+	exit 1
+fi
+
+# Move the run config out of the shared tree into the instance, point its
+# log and cwd at the instance directory, and drop the start script the setup
+# left next to it (systemd starts the instance, not run-maya-<stem>.sh).
+if ! MAYA_MARKER="${marker}" python3 - "${code}" "${dir}" "${id}" "${models_dir}" <<'PYEOF'; then
+import json
+import os
+import sys
+import time
+
+code, inst, ident, models_dir = sys.argv[1:5]
+marker = os.environ.get("MAYA_MARKER")
+now = time.time() - 10      # a fresh setup wrote it seconds ago
+best, best_age = None, None
+for name in sorted(os.listdir(code)):
+	if not (name.startswith("maya-") and name.endswith(".json")) or name == "MAYA-BUILD.json":
+		continue
+	path = os.path.join(code, name)
+	age = now - os.path.getmtime(path)
+	match = False
+	try:
+		with open(path, encoding="utf-8") as handle:
+			cfg = json.load(handle)
+		match = (cfg.get("installer") or {}).get("models_dir") == os.path.abspath(models_dir)
+	except (OSError, ValueError):
+		continue
+	fresh = marker is None or os.path.getmtime(path) >= os.path.getmtime(marker)
+	if not (match or (fresh and age < 2 * 3600)):
+		continue
+	rank = 1 if match else 0
+	if best is None or rank > best[0] or (rank == best[0] and age < best[1]):
+		best = (rank, age, path)
+if best is None:
+	sys.exit("no run config was written for %s: the setup produced nothing to install" % ident)
+src = best[2]
+with open(src, encoding="utf-8") as handle:
+	cfg = json.load(handle)
+cfg_path = os.path.join(inst, "maya-%s.json" % ident)
+cfg["cwd"] = inst
+cfg["log"] = os.path.join(inst, "maya-%s.log" % ident)
+with open(cfg_path, "w", encoding="utf-8") as handle:
+	json.dump(cfg, handle, indent=1)
+os.remove(src)
+# the matching start script, if the setup wrote one
+script = os.path.join(code, "run-%s.sh" % os.path.splitext(os.path.basename(src))[0])
+if os.path.exists(script):
+	os.remove(script)
+print("config: %s" % cfg_path)
+PYEOF
+	echo "maya-download-model: could not move the run config into ${dir}" >&2
+	echo "  a run-maya-*.json left in ${code} is this download's config:" >&2
+	echo "  move it to ${cfg} (or re-run this script) before starting the unit" >&2
+	[[ -d ${models_dir} && -n "$(ls -A "${models_dir}" 2>/dev/null)" ]] || rm -rf -- "${dir}"
+	exit 1
+fi
+rm -f "${marker}"
+
+# The env file the unit reads (EnvironmentFile=/etc/maya/%i/daemon.conf);
+# never overwrite an edited copy. A key is generated on the first creation:
+# a server reachable beyond localhost without a key is how laptops get mined.
+if [[ -e ${etc}/${id}/daemon.conf ]]; then
+	echo "keeping the existing ${etc}/${id}/daemon.conf"
+else
+	install -d -m 0755 "${etc}/${id}"
+	umask 137
+	{
+		echo "# Maya instance ${id} - read by maya@.service (EnvironmentFile)."
+		echo "# The host keeps one canonical port (8080), and one port is held"
+		echo "# by at most one running instance: give a second instance another"
+		echo "# MAYA_PORT here before starting it."
+		echo "MAYA_HOST=127.0.0.1"
+		echo "MAYA_PORT=8080"
+		echo "MAYA_API_KEY=$(openssl rand -hex 16)"
+		echo "# Set MAYA_HOST=0.0.0.0 only with the key above kept secret; keep"
+		echo "# this file 0640 root:${service_user}."
+		echo "#HF_TOKEN="
+	} >"${etc}/${id}/daemon.conf"
+	chmod 0640 "${etc}/${id}/daemon.conf"
+	chgrp "${service_user}" "${etc}/${id}/daemon.conf"
+fi
+
+# everything the download produced belongs to the service user
+chown -R "${service_user}:${service_user}" "${dir}"
+
+cat <<EOF
+
+Installed: ${id}
+   config:   ${cfg}
+   env file: ${etc}/${id}/daemon.conf  (host/port/key; edit before starting,
+             0640 root:${service_user} set on a fresh copy)
+   start:    systemctl start maya@${id}
+   logs:     journalctl -u maya@${id}   (the engine's own log: the config's log)
+One port serves one instance: if another instance already holds 8080, give
+this one a different MAYA_PORT in the env file first.
+EOF

@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Read the upstream model catalog out of the packaged code without running it.
+
+The catalog is maya_quants.py: QUANTS lists every Maya quant as
+(family, key, tier, setup id), and the *_IDS tuples name the other setups
+(Qwen, AngelSlim's Hy4 GGUF, the two Inkling 2 sizes) by the ids the installer
+resolves. maya.py's MODELS dict adds GLM's download sizes and descriptions.
+maya-list-available, maya-models-inspect and maya-download-model ask this
+helper which setup ids exist, what a download costs and which maya@<id> an id
+names - the setup id IS the instance id, so the three never disagree.
+
+The files are only parsed (ast), never imported: maya.py at import time runs
+the interactive installer's module machinery.
+
+Subcommands:
+    ids                  every setup id, one per line
+    models [filter]      id<TAB>family<TAB>model<TAB>tier<TAB>download_gb<TAB>about
+                         (filter: case-insensitive substring of id, family or model)
+    id <setup-id>        the canonical setup id (exit 2 when unknown)
+    show <setup-id>      everything known about one id, key=value lines
+Exit 2 for an unknown id or an empty filter result (message on stderr).
+
+Environment: MAYA_CODE points at the installed Maya tree (a test hook; the
+package installs it as /opt/maya).  Do not confuse it with /var/lib/maya, the
+service users' instance directory.
+"""
+
+import ast
+import os
+import sys
+from pathlib import Path
+
+DEFAULT_CODE = "/opt/maya"
+
+# the ids the *_IDS tuples name; (tuple, canonical index into it) with the
+# family/key they resolve to (resolve()'s own mapping in maya_quants.py)
+EXTRA_SETUPS = (
+    ("QWEN_IDS", "qwen", "q5_k_m"),
+    ("QWEN_UD_IDS", "qwen", "ud-iq2_xs"),
+    ("HY4_IDS", "hy4", "q4_k_m"),
+    ("IK2_IDS", "ik2", None),          # Inkling 2 Mini: one config, any file set
+    ("IK2_SMALL_IDS", "ik2", "iq2_xxs-mix"),
+)
+
+
+def die(msg: str) -> None:
+	print(f"maya-catalog: {msg}", file=sys.stderr)
+	sys.exit(2)
+
+
+def code_file(relative: str) -> Path:
+	path = Path(os.environ.get("MAYA_CODE", DEFAULT_CODE)) / relative
+	if not path.is_file():
+		die(f"no catalog found: {path} is not a file (set MAYA_CODE to the Maya folder)")
+	return path
+
+
+def _const(node):
+	return node.value if isinstance(node, ast.Constant) else None
+
+
+def _assignments(tree):
+	for node in ast.walk(tree):
+		if isinstance(node, ast.Assign) and node.targets and isinstance(node.targets[0], ast.Name):
+			yield node.targets[0].id, node.value
+
+
+def load():
+	"""(rows, model_names, glm_downloads) from the two source files.
+
+	rows: (setup id, family, model shown, tier, download_gb, about);
+	glm_downloads maps a GLM quant key to its MODELS entry."""
+	model_names = {}
+	rows = []
+	quants = ast.parse(code_file("tools/maya_quants.py").read_text(encoding="utf-8"),
+	                   filename="maya_quants.py")
+	for name, value in _assignments(quants):
+		if name == "MODEL" and isinstance(value, ast.Dict):
+			for key, entry in zip(value.keys, value.values):
+				fam, shown = _const(key), _const(entry)
+				if isinstance(fam, str) and isinstance(shown, str):
+					model_names[fam] = shown
+		elif name == "QUANTS" and isinstance(value, ast.Tuple):
+			for element in value.elts:
+				if not isinstance(element, ast.Tuple) or len(element.elts) != 4:
+					continue
+				fam, key, tier, ident = (_const(x) for x in element.elts)
+				if all(isinstance(x, str) for x in (fam, key, tier, ident)):
+					rows.append([ident, fam, model_names.get(fam, fam), tier, key])
+		elif name in dict((n, None) for n, _, _ in EXTRA_SETUPS) and isinstance(value, ast.Tuple):
+			head = _const(value.elts[0]) if value.elts else None
+			if isinstance(head, str):
+				fam, key = dict((n, (f, k)) for n, f, k in EXTRA_SETUPS)[name]
+				rows.append([head, fam, model_names.get(fam, fam), key or "setup", None])
+	if not rows:
+		die("the installed code carries no QUANTS/*_IDS catalog: refusing to guess which models are offered")
+
+	# GLM's sizes and descriptions come from maya.py's MODELS dict (a literal
+	# of dicts; only the fields the tools print are read out of it)
+	downloads = {}
+	maya = ast.parse(code_file("maya.py").read_text(encoding="utf-8"), filename="maya.py")
+	for name, value in _assignments(maya):
+		if name == "MODELS" and isinstance(value, ast.Dict):
+			for key, entry in zip(value.keys, value.values):
+				quant = _const(key)
+				if not isinstance(quant, str) or not isinstance(entry, ast.Dict):
+					continue
+				fields = {}
+				for k2, v2 in zip(entry.keys, entry.values):
+					field = _const(k2)
+					if field in ("download_gb", "about"):
+						val = _const(v2)
+						if isinstance(val, (str, int, float)):
+							fields[field] = val
+				downloads[quant] = fields
+	out = []
+	for ident, fam, shown, tier, quant in rows:
+		info = downloads.get(quant or "", {})
+		about = info.get("about", "")
+		gb = info.get("download_gb", "?")
+		out.append((ident, fam, shown, tier, str(gb), about))
+	return out, downloads
+
+
+def main(argv):
+	command = argv[0] if argv else ""
+
+	if command in ("-h", "--help", "help"):
+		print("usage: maya-catalog ids|models [filter]|id <setup-id>|show <setup-id>")
+		print()
+		print("Reads the upstream model catalog - QUANTS and the *_IDS tuples in")
+		print("tools/maya_quants.py, the download specs in maya.py - out of the")
+		print("installed Maya tree (MAYA_CODE, default /opt/maya) without importing")
+		print("it. The setup id is also the maya@<id> instance id and the name")
+		print("maya-download-model writes the instance's run config under.")
+		print()
+		print("  ids             every setup id, one per line")
+		print("  models [filter] id<TAB>family<TAB>model<TAB>tier<TAB>download_gb<TAB>about")
+		print("  id <setup-id>   the canonical setup id (exit 2 when unknown)")
+		print("  show <setup-id> key=value lines about one id")
+		return
+
+	rows, _ = load()
+	by_id = {row[0]: row for row in rows}
+
+	if command == "ids":
+		for row in rows:
+			print(row[0])
+
+	elif command == "models":
+		filtered = rows
+		if len(argv) > 1:
+			needle = argv[1].lower()
+			filtered = [r for r in rows if needle in " ".join(r[:3]).lower()]
+			if not filtered:
+				die(f"no model matches {argv[1]!r}; see maya-list-available")
+		for row in filtered:
+			print("\t".join(row))
+
+	elif command == "id":
+		if len(argv) < 2:
+			die("id needs a setup id")
+		wanted = argv[1].strip().lower()
+		if wanted not in by_id:
+			die(f"unknown setup id {argv[1]!r}; see maya-list-available")
+		print(wanted)
+
+	elif command == "show":
+		if len(argv) < 2:
+			die("show needs a setup id")
+		wanted = argv[1].strip().lower()
+		if wanted not in by_id:
+			die(f"unknown setup id {argv[1]!r}; see maya-list-available")
+		ident, fam, shown, tier, gb, about = by_id[wanted]
+		print(f"id={ident}")
+		print(f"family={fam}")
+		print(f"model={shown}")
+		print(f"tier={tier}")
+		print(f"download_gb={gb}")
+		if about:
+			print(f"about={about}")
+
+	else:
+		die("usage: maya-catalog ids|models [filter]|id <setup-id>|show <setup-id>")
+
+
+if __name__ == "__main__":
+	main(sys.argv[1:])

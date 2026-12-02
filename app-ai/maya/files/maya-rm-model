@@ -1,0 +1,89 @@
+#!/bin/bash
+# Remove a maya@<id> instance: its state directory and its env file.
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+usage: maya-rm-model [--force] <id>
+
+Stops and removes one Maya instance created by maya-download-model:
+
+    systemctl stop maya@<id>            (refuses while it runs, without --force)
+    rm -r  /var/lib/maya/<id>           model files, run config, log
+    rm     /etc/maya/<id>               daemon.conf (with the API key in it)
+
+The shared tree (/opt/maya) is never touched: instances only add state.
+--force also removes an instance whose download never finished (listed as
+"incomplete" by maya-list-installed) and stops a running unit instead of
+refusing it.
+EOF
+}
+
+force=0
+id=""
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		--force) force=1 ;;
+		-h | --help)
+			usage
+			exit 0
+			;;
+		-*)
+			echo "maya-rm-model: unknown option: $1 (see --help)" >&2
+			exit 2
+			;;
+		*)
+			[[ -z ${id} ]] || {
+				echo "maya-rm-model: one instance at a time" >&2
+				exit 2
+			}
+			id="$1"
+			;;
+	esac
+	shift
+done
+[[ -n ${id} ]] || {
+	usage >&2
+	exit 2
+}
+[[ ${id} != */* && ${id} != .* ]] || {
+	echo "maya-rm-model: an instance id is a plain name (see maya-list-installed)" >&2
+	exit 2
+}
+
+lib="${MAYA_LIB:-/var/lib/maya}"
+etc="${MAYA_ETC:-/etc/maya}"
+
+if [[ ${EUID} -ne 0 ]]; then
+	echo "maya-rm-model: must run as root (removes ${lib:?}/${id} and ${etc:?}/${id})" >&2
+	exit 1
+fi
+
+dir="${lib}/${id}"
+[[ -d ${dir} ]] || {
+	echo "maya-rm-model: no instance '${id}' below ${lib} (maya-list-installed)" >&2
+	exit 2
+}
+
+if command -v systemctl >/dev/null 2>&1 && [[ $(systemctl is-active "maya@${id}" 2>/dev/null || true) == active ]]; then
+	if [[ ${force} != 1 ]]; then
+		echo "maya-rm-model: maya@${id} is running - stop it first:" >&2
+		echo "    systemctl stop maya@${id}" >&2
+		echo "  (or re-run with --force to stop it as part of the removal)" >&2
+		exit 1
+	fi
+	systemctl stop "maya@${id}"
+fi
+if [[ ! -f ${dir}/maya-${id}.json && ${force} != 1 ]]; then
+	echo "maya-rm-model: '${id}' is an incomplete download (no run config there)" >&2
+	echo "  re-run maya-download-model ${id} to finish it, or --force to remove it" >&2
+	exit 1
+fi
+
+rm -r -- "${dir}"
+[[ -d ${etc}/${id} ]] && rm -r -- "${etc:?}/${id}"
+echo "removed instance ${id}"
+if command -v systemctl >/dev/null 2>&1 && [[ $(systemctl is-enabled "maya@${id}" 2>/dev/null || true) == enabled ]]; then
+	echo "note: maya@${id} was enabled - it now names a removed instance:"
+	echo "    systemctl disable maya@${id}"
+fi
