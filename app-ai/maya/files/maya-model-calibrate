@@ -1,0 +1,341 @@
+#!/bin/bash
+# Calibrate one installed maya@<id> instance the way upstream's SETUP.md asks:
+# by hand, in a terminal, while the service is stopped - and optionally write
+# the instance's memory reserves into its run config first, so the calibration
+# measures the engine under the same budget it will run with.
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+usage: maya-model-calibrate [-y|--yes] [--reserve-ram SIZE] [--reserve-vram SIZE] <id>
+
+Calibrates one installed Maya instance (see maya-list-installed):
+
+    systemctl stop maya@<id>            (the script refuses a running unit)
+    maya --config /var/lib/maya/<id>/maya-<id>.json
+        --speed-calibration --no-start  (which drafter is faster HERE)
+        --calibrate --no-start          (the engine's own tuning: the CPU
+                                        lane, --tp, MiniMax's prefill calibration)
+
+Both modes load the model a few times and write their results into the run
+config, so the unit starts straight from it afterwards (upstream: "Run the
+calibration once, by hand, first" - a start nobody waits for measures nothing
+and keeps the engine's defaults). 5-30 minutes; the machine belongs to the
+calibration while it runs - do not start two units on the same GPUs.
+
+Memory reserves, written into the run config BEFORE the calibration:
+
+    --reserve-vram SIZE   VRAM the engine leaves free beside its own use,
+                          per upstream's set_vram_reserve(): GLM/Qwen
+                          --vram-reserve-mib (MiB), DeepSeek --reserve-mib
+                          (MiB), MiniMax --reserve-gb (GiB), Hy4-Flash
+                          --reserve-gb (GB of 10^9 bytes); Inkling 2, Ling
+                          and the Metal backend have no such setting
+    --reserve-ram SIZE    RAM the engine leaves for the rest of the system,
+                          as the engine's env key in the config: GLM
+                          MAYA_GLM_RAM_HEADROOM_GB, Qwen MAYA_EXPERT_RAM_GB,
+                          Inkling 2 IK2_PIN_CAP_GB (all GiB); DeepSeek,
+                          MiniMax, Hy4-Flash and Ling have no such key
+
+SIZE is a number with an optional M/G suffix (700M, 1G, 8); a bare number
+means MiB for --reserve-vram and GiB for --reserve-ram. Refusals (unknown or
+half-installed instance, running unit, an engine without the key) happen
+BEFORE anything is written or loaded.
+
+-y, --yes   answer the engine's own questions with their defaults (for
+            scripting; without it the busy-GPU question is asked in this
+            terminal)
+
+Runs as root: the calibration loads the model and writes the instance's
+config, state and log, so it runs as the service user maya (everything the
+calibration produces stays owned by maya) - the same layout maya-download-model
+created. Only installed instances: a missing run config means the download
+never finished (see maya-list-installed, "incomplete").
+EOF
+}
+
+# The JSON edit is a python snippet in a temp file: every heredoc here is a
+# plain statement - a heredoc feeding a command inside an if-condition parses
+# unreliably when another heredoc sits inside a command substitution.
+py_edit="$(mktemp /tmp/maya-calibrate.XXXXXX)"
+trap 'rm -f "${py_edit}"' EXIT
+chmod 0644 "${py_edit}"
+cat >"${py_edit}" <<'PYEOF'
+import json, re, sys
+
+cfg_path, family, ram, vram = sys.argv[1:5]
+
+
+def size_gb(size):
+	"""`8`, `8G` or `8192M` -> a float in GiB."""
+	m = re.fullmatch(r"([0-9]+)(?:\.([0-9]+))?([MmGg])?", size)
+	if not m:
+		sys.exit("bad size: %r (a number with an optional M/G suffix)" % size)
+	value = float(m.group(1) + "." + (m.group(2) or "0"))
+	if m.group(3) in ("G", "g"):
+		return value
+	return value / 1024
+
+
+def size_mib(size):
+	"""`700`, `700M` or `1G` -> a float in MiB."""
+	m = re.fullmatch(r"([0-9]+)(?:\.([0-9]+))?([MmGg])?", size)
+	if not m:
+		sys.exit("bad size: %r (a number with an optional M/G suffix)" % size)
+	value = float(m.group(1) + "." + (m.group(2) or "0"))
+	if m.group(3) in ("G", "g"):
+		return value * 1024
+	return value
+
+
+def fmt(value):
+	s = ("%.3f" % value).rstrip("0").rstrip(".")
+	return s or "0"
+
+
+def set_arg(args, flag, value):
+	"""`flag value` replaced or appended - upstream's set_arg()."""
+	if flag in args[:-1]:
+		args[args.index(flag) + 1] = str(value)
+	else:
+		args += [flag, str(value)]
+
+
+with open(cfg_path, encoding="utf-8") as handle:
+	cfg = json.load(handle)
+
+written = []
+
+if vram:
+	mib = size_mib(vram)
+	if family in ("glm", "qwen"):
+		set_arg(cfg.setdefault("args", []), "--vram-reserve-mib", int(mib))
+		written.append("--vram-reserve-mib %d" % int(mib))
+	elif family == "deepseek":
+		set_arg(cfg.setdefault("args", []), "--reserve-mib", int(mib))
+		written.append("--reserve-mib %d" % int(mib))
+	elif family == "minimax":
+		set_arg(cfg.setdefault("args", []), "--reserve-gb", fmt(mib / 1024))
+		written.append("--reserve-gb %s (GiB)" % fmt(mib / 1024))
+	elif family == "hy4":
+		set_arg(cfg.setdefault("args", []), "--reserve-gb", fmt(mib * 1048576 / 1e9))
+		written.append("--reserve-gb %s (GB of 10^9 bytes)" % fmt(mib * 1048576 / 1e9))
+	else:
+		sys.exit("no VRAM-reserve setting for this engine")
+
+if ram:
+	gb = size_gb(ram)
+	key = {"glm": "MAYA_GLM_RAM_HEADROOM_GB", "qwen": "MAYA_EXPERT_RAM_GB",
+	       "ik2": "IK2_PIN_CAP_GB"}.get(family)
+	if key is None:
+		sys.exit("no RAM-cap setting for this engine")
+	cfg.setdefault("env", {})[key] = fmt(gb)
+	written.append("%s=%s" % (key, fmt(gb)))
+
+with open(cfg_path, "w", encoding="utf-8") as handle:
+	json.dump(cfg, handle, indent=1)
+	handle.write("\n")
+
+print("config: " + cfg_path)
+print("\n".join("reserve: " + w for w in written))
+PYEOF
+
+yes_flag=0
+reserve_ram=""
+reserve_vram=""
+id=""
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		-y | --yes) yes_flag=1 ;;
+		--reserve-ram)
+			[[ $# -ge 2 && $2 != -* ]] || {
+				echo "maya-model-calibrate: --reserve-ram needs a size argument (see --help)" >&2
+				exit 2
+			}
+			reserve_ram="$2"
+			shift
+			;;
+		--reserve-vram)
+			[[ $# -ge 2 && $2 != -* ]] || {
+				echo "maya-model-calibrate: --reserve-vram needs a size argument (see --help)" >&2
+				exit 2
+			}
+			reserve_vram="$2"
+			shift
+			;;
+		-h | --help)
+			usage
+			exit 0
+			;;
+		-*)
+			echo "maya-model-calibrate: unknown option: $1 (see --help)" >&2
+			exit 2
+			;;
+		*)
+			[[ -z ${id} ]] || {
+				echo "maya-model-calibrate: one instance at a time" >&2
+				exit 2
+			}
+			id="$1"
+			;;
+	esac
+	shift
+done
+[[ -n ${id} ]] || {
+	usage >&2
+	exit 2
+}
+[[ ${id} != */* && ${id} != .* ]] || {
+	echo "maya-model-calibrate: an instance id is a plain name (see maya-list-installed)" >&2
+	exit 2
+}
+
+# SIZE: a number with an optional M/G suffix (700M, 1G, 8). Validated before
+# anything else runs - a bad size must never reach the config or the engine.
+check_size() {
+	[[ $1 =~ ^[0-9]+(\.[0-9]+)?([MmGg])?$ ]] || {
+		echo "maya-model-calibrate: '$1' is not a size like 700M, 1G or 8 (see --help)" >&2
+		exit 2
+	}
+}
+[[ -z ${reserve_ram} ]] || check_size "${reserve_ram}"
+[[ -z ${reserve_vram} ]] || check_size "${reserve_vram}"
+
+lib="${MAYA_LIB:-/var/lib/maya}"
+etc="${MAYA_ETC:-/etc/maya}"
+catalog="${MAYA_CATALOG:-/usr/lib/maya/maya-catalog}"
+maya_bin="${MAYA_BIN:-/usr/bin/maya}"
+service_user="${MAYA_SERVICE_USER:-maya}"
+systemctl_bin="${MAYA_SYSTEMCTL:-systemctl}"
+
+if [[ ${EUID} -ne 0 ]]; then
+	echo "maya-model-calibrate: must run as root (calibrates ${lib:?}/${id} as the service user)" >&2
+	exit 1
+fi
+[[ -x ${maya_bin} && -x /usr/bin/runuser ]] || {
+	echo "maya-model-calibrate: ${maya_bin} or runuser is missing - app-ai/maya does not seem to be installed" >&2
+	exit 1
+}
+[[ -x ${catalog} ]] || {
+	echo "maya-model-calibrate: ${catalog} is missing - app-ai/maya does not seem to be installed" >&2
+	exit 1
+}
+
+# The catalog knows the setup ids and their families; the instance id IS the
+# setup id (maya-download-model's layout). A hand-made config outside the
+# catalog has no family we can safely resolve - refused.
+if ! family="$( "${catalog}" show "${id}" 2>/dev/null | sed -n 's/^family=//p' )"; then
+	echo "maya-model-calibrate: '${id}' is not an offered model (see maya-list-available)" >&2
+	exit 2
+fi
+[[ -n ${family} ]] || {
+	echo "maya-model-calibrate: cannot resolve the family of '${id}' (see maya-list-available)" >&2
+	exit 2
+}
+
+dir="${lib}/${id}"
+cfg="${dir}/maya-${id}.json"
+[[ -f ${cfg} ]] || {
+	echo "maya-model-calibrate: instance '${id}' is not installed or its download never finished" >&2
+	echo "  (no run config at ${cfg}; see maya-list-installed)" >&2
+	exit 2
+}
+
+if "${systemctl_bin}" is-active --quiet "maya@${id}" 2>/dev/null; then
+	echo "maya-model-calibrate: the unit maya@${id} is running - a calibration needs the whole machine" >&2
+	echo "  stop it first:  systemctl stop maya@${id}" >&2
+	exit 1
+fi
+
+# The backend decides some refusals (Metal has no reserve settings upstream)
+backend="$( python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("backend") or "cuda")' "${cfg}" )"
+
+# Refusals for the family/option combination: every check happens BEFORE the
+# config is touched or the engine is loaded.
+check_reserve() { # <vram|ram> <size>
+	local kind="$1" size="$2"
+	[[ -n ${size} ]] || return 0
+	case ${kind} in
+		vram)
+			case ${family} in
+				glm | qwen | deepseek | minimax | hy4) return 0 ;;
+				ik2)
+					echo "maya-model-calibrate: --reserve-vram ${size}: the Inkling engines have no VRAM-reserve setting upstream" >&2
+					;;
+				ling)
+					echo "maya-model-calibrate: --reserve-vram ${size}: Ling has no VRAM-reserve setting upstream" >&2
+					;;
+			esac
+			;;
+		ram)
+			case ${family} in
+				glm | qwen | ik2) return 0 ;;
+				*)
+					echo "maya-model-calibrate: --reserve-ram ${size}: upstream has no RAM-cap setting for this engine (${family})" >&2
+					;;
+			esac
+			;;
+	esac
+	exit 2
+}
+
+if [[ ${backend} == metal ]]; then
+	if [[ -n ${reserve_vram} ]]; then
+		echo "maya-model-calibrate: --reserve-vram ${reserve_vram}: the Metal engine has no VRAM-reserve setting upstream" >&2
+		exit 2
+	fi
+	if [[ -n ${reserve_ram} ]]; then
+		echo "maya-model-calibrate: --reserve-ram ${reserve_ram}: the Metal engine has no RAM-cap setting upstream" >&2
+		exit 2
+	fi
+fi
+[[ -z ${reserve_vram} ]] || check_reserve vram "${reserve_vram}"
+[[ -z ${reserve_ram} ]] || check_reserve ram "${reserve_ram}"
+
+# The reserves go into the run config as the service user, in upstream's own
+# JSON shape (indent=1): the file stays owned by maya, the unit reads it as is.
+if [[ -n ${reserve_vram} || -n ${reserve_ram} ]]; then
+	if ! runuser -u "${service_user}" -- python3 "${py_edit}" "${cfg}" "${family}" "${reserve_ram}" "${reserve_vram}"; then
+		echo "maya-model-calibrate: could not write the reserves into ${cfg}" >&2
+		exit 1
+	fi
+fi
+
+# The calibration itself, as the service user, with the unit's HOME: both
+# modes load the model a few times and write their results into the config.
+# Upstream's order (docs/SETUP.md): the speed calibration first, then the
+# engine tuning. A mode that does not apply (hip's CPU lane, "nothing to
+# tune" families) fails on its own; the other mode still runs.
+status=0
+run_calibrate() { # <name> <mode flags...>
+	local name="$1" rc
+	shift
+	local -a yes_args=()
+	if [[ ${yes_flag} == 1 ]]; then
+		yes_args=(--yes)
+	fi
+	echo "==> ${name} (${cfg})"
+	if runuser -u "${service_user}" -- env "HOME=${lib}" "${maya_bin}" --config "${cfg}" \
+		"${yes_args[@]}" "$@" --no-start; then
+		echo "==> ${name}: done"
+	else
+		rc=$?
+		echo "==> ${name}: FAILED (rc=${rc}) - see the engine's output above" >&2
+		if [[ ${rc} -gt ${status} ]]; then
+			status=${rc}
+		fi
+	fi
+}
+
+echo "The calibration loads the model a few times: 5-30 minutes, and the machine"
+echo "belongs to it while it runs (the unit maya@${id} stays stopped)."
+run_calibrate "speed calibration" --speed-calibration
+run_calibrate "engine tuning" --calibrate
+
+cat <<EOF
+
+Calibrated: ${id} (family ${family}${backend:+, backend ${backend}})
+   config:  ${cfg}   (both calibrations wrote their results here)
+   start:   systemctl start maya@${id}
+EOF
+exit ${status}

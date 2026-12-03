@@ -550,6 +550,7 @@ EOF
 	doexe "${FILESDIR}/maya-list-installed"
 	doexe "${FILESDIR}/maya-models-inspect"
 	doexe "${FILESDIR}/maya-rm-model"
+	doexe "${FILESDIR}/maya-model-calibrate"
 
 	# pkgcheck bans '@' in files/ names, so the packaged template unit is
 	# stored without it and installed under the name systemd expects.

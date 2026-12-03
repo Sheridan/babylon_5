@@ -16,7 +16,7 @@ Layout
   config, log) - owner maya
 * /etc/maya/<id>/daemon.conf - MAYA_HOST/MAYA_PORT/MAYA_API_KEY of the unit
 * /usr/bin/maya-{list-available,download-model,list-installed,models-inspect,
-  rm-model} - the host-facing model tools; /usr/lib/maya/maya-catalog is
+  rm-model,model-calibrate} - the host-facing model tools; /usr/lib/maya/maya-catalog is
   their catalog helper (parses the upstream catalog, runs nothing)
 
 Serving a model (systemd)
@@ -34,6 +34,31 @@ Address/port/key live in /etc/maya/<id>/daemon.conf (one port 8080 holds one
 running instance - give the next one another MAYA_PORT). Installed:
 maya-list-installed; details: maya-models-inspect <id>; remove:
 maya-rm-model <id>. Models are not shipped with the package.
+
+Calibrating an installed model
+------------------------------
+The unit's first start runs on the engine's defaults: upstream asks for the
+calibration to be run once by hand, with the service stopped (a start nobody
+waits for measures nothing). One command, as root, after the download:
+
+    systemctl stop maya@<id>
+    maya-model-calibrate <id>
+
+Both calibrations (the drafter measurement, then the engine tuning) load the
+model a few times - 5-30 minutes - and write their results into the run
+config, so the unit starts straight from them afterwards.
+
+To leave RAM/VRAM free for the rest of the machine, write the reserves into
+the same run config before the calibration (the engine's own settings, per
+upstream's tables):
+
+    maya-model-calibrate glm-maya-xs --reserve-vram 1024 --reserve-ram 8G
+    maya-model-calibrate minimax-maya-xs --reserve-vram 700M
+
+Engines without an upstream setting refuse the option instead of guessing:
+VRAM for Inkling 2 and Ling, RAM for DeepSeek, MiniMax, Hy4-Flash and Ling,
+and both on the Metal backend. A running unit is refused - stop it first;
+the machine belongs to the calibration while it runs.
 
 No compiling, no pip, no downloads except models
 ------------------------------------------------
