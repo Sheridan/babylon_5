@@ -36,6 +36,12 @@ ProtectHome=yes
 # removed while the server runs, so /var/lib/strata cannot be read-only
 ReadWritePaths=/var/lib/strata
 SupplementaryGroups=video render
+# The PLE (engram) table is locked in RAM when the engine's RAM budget allows
+# it - measured up to 6% faster in decode (#4671); without a limit the service
+# may lock nothing (RLIMIT_MEMLOCK 0) and the table's rows are read from the
+# drive instead.  The engine only locks what its own RAM budget allows, so
+# infinity here cannot over-commit the host.
+LimitMEMLOCK=infinity
 # a serving model is useless to the host without a timeout - a wedged engine
 # process must not hold the unit forever (watchdog semantics are a follow-up)
 TimeoutStopSec=30
