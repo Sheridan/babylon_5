@@ -1,6 +1,8 @@
 #!/bin/sh
 # Register the system-built engine component for strata's service user, as
 # strata@.service's ExecStartPre (User=strata), before the model server starts.
+# The engine of a model shape (strata-q4-lite, under SHAPES_ROOT) registers
+# the same way, as a plain hand-installed package (see the section below).
 #
 # strata resolves engines per user and runs without this entry, so no error path
 # fails the unit: each prints to stderr (journalctl -u strata@<id>) and exits 0.
@@ -14,7 +16,8 @@
 # the next start and the older folder goes once nothing serves from it. Deleting the
 # folder or the stamp registers again.
 #
-# STRATA_HOME, ENGINE_ROOT and COMPONENTS point the script elsewhere in tests.
+# STRATA_HOME, ENGINE_ROOT, SHAPES_ROOT and COMPONENTS point the script
+# elsewhere in tests.
 set -u
 
 STRATA_HOME=${STRATA_HOME:-/var/lib/strata}
@@ -38,6 +41,53 @@ if [ -z "${COMPONENTS:-}" ]; then
 	[ "${STRATA_STATE}" = "${ENGINE_ROOT%/*}" ] && exit 0
 	COMPONENTS="${STRATA_STATE}/components/engine"
 fi
+
+# The engine of a model shape (0.2.28: strata-q4-lite, the Qwen4 engine).
+# `components add-build` registers only the Strata engine, so a shape
+# component is registered the way upstream's hand install expects: the whole
+# package folder beside the others under components/shapes/<shape>/engine/,
+# found there by its manifest, never signed. The newest installed folder of a
+# shape wins when several backends were installed; a rebuild replaces the
+# copy, renaming the old aside first so a package another instance serves
+# from stays whole (upstream's delete_engine renames for the same reason).
+# Runs before the engine below, whose early exits must not skip it; dot names
+# are invisible to strata's scan, so the copy is staged at one.
+SHAPES_ROOT=${SHAPES_ROOT:-/usr/lib/strata/shapes}
+[ -n "${STRATA_COMPONENTS_DIR:-}" ] && strata_shapes="${STRATA_STATE}/shapes" \
+	|| strata_shapes="${STRATA_STATE}/components/shapes"
+for strata_sroot in "${SHAPES_ROOT}"/*/; do
+	[ "${STRATA_STATE}" = "${SHAPES_ROOT%/*}" ] && break  # the instance reads the installed tree itself
+	strata_scomp="$(ls -1dt "${strata_sroot}"engine/*/ 2>/dev/null | head -n 1 || true)"
+	[ -n "${strata_scomp}" ] || continue
+	strata_scomp="${strata_scomp%/}"
+	strata_swant="${strata_scomp##*/}"
+	strata_sname="${strata_sroot%/}"; strata_sname="${strata_sname##*/}"
+	strata_sstate="${strata_shapes}/${strata_sname}/engine"
+	# registered and current: the copy's entrypoint is as new as the
+	# installed one (a rebuilt revision updates that file's mtime)
+	if [ -f "${strata_sstate}/${strata_swant}/strata" ] \
+		&& [ ! "${strata_scomp}/strata" -nt "${strata_sstate}/${strata_swant}/strata" ]; then
+		continue
+	fi
+	if ! mkdir -p "${strata_sstate}" 2>/dev/null; then
+		echo "strata: cannot write ${strata_sstate}; shape not registered" >&2
+		continue
+	fi
+	rm -rf "${strata_sstate}/.new" 2>/dev/null
+	if ! cp -a "${strata_scomp}" "${strata_sstate}/.new" 2>/dev/null; then
+		echo "strata: could not copy shape component ${strata_swant}" >&2
+		continue
+	fi
+	if [ -d "${strata_sstate}/${strata_swant}" ] \
+		&& ! mv "${strata_sstate}/${strata_swant}" "${strata_sstate}/.old" 2>/dev/null; then
+		echo "strata: kept the old copy of ${strata_swant}" >&2
+		rm -rf "${strata_sstate}/.new" 2>/dev/null
+		continue
+	fi
+	rm -rf "${strata_sstate}/.old" 2>/dev/null
+	mv "${strata_sstate}/.new" "${strata_sstate}/${strata_swant}" 2>/dev/null \
+		|| echo "strata: could not move shape component into place" >&2
+done
 
 # newest component folder wins when several backends were installed
 comp="$(ls -1dt "${ENGINE_ROOT}"/*/ 2>/dev/null | head -n 1 || true)"
