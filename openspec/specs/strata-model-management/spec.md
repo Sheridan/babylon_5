@@ -7,22 +7,38 @@
 ## Requirements
 
 ### Requirement: Каталог доступных моделей доступен из командной строки
-Скрипт `strata-list-available` SHALL печатать families и модели из каталога, поставляемого с пакетом (`/usr/share/strata/setup.py`), по одному на строку с идентификатором и кратким описанием; непустой аргумент family SHALL фильтровать вывод по family.
+Скрипт `strata-list-available` SHALL печатать families и модели из каталога, поставляемого с пакетом (`/usr/share/strata/setup.py`), по одному на строку с идентификатором и кратким описанием; непустой аргумент family SHALL фильтровать вывод по family. Каталог SHALL также включать семейства форм, устанавливаемые отдельным компонентом движка.
 
 #### Scenario: Полный список
 - **WHEN** администратор выполняет `strata-list-available`
 - **THEN** вывод содержит не менее одной модели вида `<family>/<model>` с описанием и завершается кодом 0
+
+#### Scenario: Семейство Qwen4 в списке
+- **WHEN** администратор выполняет `strata-list-available qwen4-35b-a3b`
+- **THEN** вывод содержит 9 сборок семейства (Compact, Balanced, Ultra и кванты UD-Q4_K_XL, UD-IQ4_XS, UD-IQ3_XXS, UD-Q5_K_XL, UD-Q6_K_XL, UD-Q8_K_XL), каждая строка несёт размер загрузки из таблиц апстрима, а строки семейства без статически известной RAM печатают `?` вместо неё
+
+#### Scenario: Семейство Qwen4 в полном списке
+- **WHEN** администратор выполняет `strata-list-available` без аргумента
+- **THEN** семейство `qwen4-35b-a3b` присутствует в выводе наравне с остальными семействами
+
+#### Scenario: Справка каталога описывает Qwen4
+- **WHEN** выполнить `strata-catalog show <build>` для сборки Qwen4 или `strata-catalog for-id qwen4-35b-a3b-compact`
+- **THEN** команды отвечают сведениями о сборке (семейство, титул, лицензия из записки апстрима, экземплярный id) без обращения к сети
 
 #### Scenario: Фильтр по family
 - **WHEN** выполняется `strata-list-available <family>` для несуществующего family
 - **THEN** скрипт завершается с ненулевым кодом и понятным сообщением об отсутствии такого family
 
 ### Requirement: Скачивание модели создаёт полное окружение инстанса
-`strata-download-model <family>/<model>` SHALL создать изолированную install-папку `/var/lib/strata/<model>` и каталог данных в ней, скачать модель от имени пользователя `strata`, сгенерировать ран-конфиг, указывающий на общий компонент движка, и написать `/etc/strata/<model>/daemon.conf` с адресом `127.0.0.1` и портом `8080`.
+`strata-download-model <family>/<model>` SHALL создать изолированную install-папку `/var/lib/strata/<model>` и каталог данных в ней, скачать модель от имени пользователя `strata`, сгенерировать ран-конфиг, указывающий на общий компонент движка, и написать `/etc/strata/<model>/daemon.conf` с адресом `127.0.0.1` и портом `8080`. Для семейства формы инстанс SHALL получать id из тега семейства и имени сборки.
 
 #### Scenario: Новая модель
 - **WHEN** администратор выполняет `strata-download-model <family>/<model>` для отсутствующей модели
 - **THEN** после завершения существуют `/var/lib/strata/<model>/strata-<model>.json` (движок — компонент, порт 8080) и каталог данных, владелец всего — `strata`, а `/etc/strata/<model>/daemon.conf` содержит `STRATA_HOST=127.0.0.1` и `STRATA_PORT=8080`
+
+#### Scenario: Скачивание сборки Qwen4
+- **WHEN** администратор выполняет `strata-download-model qwen4-35b-a3b/Compact`
+- **THEN** инсталлятор скачивает сборку как обычно (CONTROL-режим, `--no-start`), ран-конфиг `/var/lib/strata/qwen4-35b-a3b-compact/strata-qwen4-35b-a3b-compact.json` создан, его движок — компонент `strata-q4-lite`, и `/etc/strata/qwen4-35b-a3b-compact/daemon.conf` написан; пара без установленного движка формы отклоняется с понятным сообщением до создания каталогов инстанса
 
 #### Scenario: Запуск сразу после скачивания
 - **WHEN** после успешного `strata-download-model` выполнить `systemctl start strata@<model>`
