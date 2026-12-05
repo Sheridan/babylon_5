@@ -26,7 +26,9 @@ The listing scans the instance state tree (default /var/lib/strata, override
 with STRATA_LIB); entries not owned by the service user are reported as
 "foreign (not owned by strata)" instead of being offered to the service.
 
-Part of app-ai/strata; runs without root.
+Part of app-ai/strata; run it as root or as the service user strata - the
+instance tree /var/lib/strata is 0750 strata:strata, so any other user sees
+an empty listing there even when instances exist.
 EOF
 }
 
