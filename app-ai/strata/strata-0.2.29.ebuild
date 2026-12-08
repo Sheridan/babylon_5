@@ -998,10 +998,14 @@ GATED = ("swift", "gyro")
 #: the qwen4 family module: pure upstream data, read like setup.py.  setup.py's
 #: QWEN4_FAMILIES names its key and every field through these constants
 QWEN4_MODULE = "strata_control/qwen4_family.py"
-#: the GGUF installs no longer download the mtp sidecar: setup.py fetches about
-#: 5 GB of the pinned Qwen checkpoint's mtp.* tensors instead ("The ~5 GB of
-#: MTP tensors"), counted flat per GGUF build
-GGUF_MTP_TENSORS_GB = 5.0
+#: the qwen4 fit module (0.2.29): where the draft-layer figures live.  A fresh
+#: install of an Unsloth GGUF build fetches the BF16 mtp.* tensors of the pinned
+#: Qwen checkpoint (GGUF_MTP_DOWNLOAD_BYTES, measured "1.72 GB") and builds the
+#: runtime from them locally; a GSQ-RCO build carries its draft layer in shard 1
+#: (its row's mtp_in_file) and fetches nothing.  Read with the same literal-only
+#: way as the family module; without the constant the Unsloth rows answer "?"
+#: rather than guess a size.
+QWEN4_FIT_MODULE = "strata_control/qwen4_fit.py"
 
 def die(msg: str) -> None:
 	print(f"strata-catalog: {msg}", file=sys.stderr)
@@ -1085,27 +1089,75 @@ def _literal_dict(tree, name):
 			return out
 	return {}
 
+def _quant_row_fields(node):
+	"""The fields of one GGUF_QUANTS row the catalog reads: shard1 (name, bytes,
+	sha256), ple and mtp_in_file."""
+	out = {}
+	if not isinstance(node, ast.Dict):
+		return out
+	for key, value in zip(node.keys, node.values):
+		name = _const(key)
+		if name == "shard1" and isinstance(value, ast.Tuple):
+			items = [_const(elt) for elt in value.elts]
+			if len(items) == 3 and isinstance(items[0], str) and isinstance(items[1], int) \
+					and not isinstance(items[1], bool):
+				out["shard1"] = tuple(items)
+		elif name == "ple" and isinstance(_const(value), str):
+			out["ple"] = _const(value)
+		elif name == "mtp_in_file" and isinstance(value, ast.Constant) and isinstance(value.value, bool):
+			out["mtp_in_file"] = value.value
+	return out
+
+def _quant_rows(tree):
+	"""GGUF_QUANTS field by field: since 0.2.29 a GSQ row computes mtp_bytes as
+	576 * 2 ** 20, and literal_eval refuses the whole table over one such field."""
+	for node in ast.walk(tree):
+		if isinstance(node, ast.Assign) and node.targets and isinstance(node.targets[0], ast.Name) \
+				and node.targets[0].id == "GGUF_QUANTS" and isinstance(node.value, ast.Dict):
+			out = {}
+			for key, value in zip(node.value.keys, node.value.values):
+				name = _const(key)
+				if isinstance(name, str):
+					out[name] = _quant_row_fields(value)
+			return out
+	return {}
+
 def _qwen4_rows(q4):
-	"""The qwen4 build rows, keyed family/build: the download size from the
-	pinned file tables (a .strata build: the model plus the PLE-Q4 table; a
-	GGUF build: its shard 1, the PLE shard its type names, the picture reader
-	and the MTP tensors), RAM/VRAM left unknown - upstream fits those per
-	machine at install (setup.py's qwen4_fit calls, not readable statically)."""
+	"""The qwen4 build rows, keyed family/build: the download size of a fresh
+	install from the pinned file tables (a .strata build: the model, the PLE-Q4
+	table, the Vision shard and the MTP sidecar - setup.py fetches all four on
+	a fresh download, the Loop file only with --loop; a GGUF build: its shard 1,
+	the PLE shard its type names, the picture reader and, when the draft layer is
+	not in the model file, the tensors the install fetches for it), RAM/VRAM left
+	unknown - upstream fits those per machine at install (setup.py's qwen4_fit
+	calls, not readable statically)."""
 	builds = q4["BUILD_ABOUT"]
 	rows = {}
 	ple_q4 = q4["FILES"][q4["PLE_FILES"]["Q4"]][0]
+	side = q4["FILES"][q4["VISION_FILE"]][0] + q4["FILES"][q4["MTP_FILE"]][0]
 	for build, file in q4["MODEL_FILES"].items():
-		gb = (q4["FILES"][file][0] + ple_q4) / 1e9
+		gb = (q4["FILES"][file][0] + ple_q4 + side) / 1e9
 		rows[f"{q4['FAMILY']}/{build}"] = {
 			"download_gb": round(gb, 1), "ram_gb": "?", "arena_gb": "?",
 			"about": builds.get(build, "")}
 	mmproj = (q4["GGUF_MMPPROJ"] or (0, 0))[1]
+	fetch = q4.get("GGUF_MTP_FETCH_BYTES")
 	for build in q4["GGUF_BUILDS"]:
-		row = q4["GGUF_QUANTS"][build]
-		shard2 = q4["GGUF_PLE_SHARDS"][row.get("ple", q4["GGUF_DEFAULT_PLE"])][1]
-		gb = (row["shard1"][1] + shard2 + mmproj + GGUF_MTP_TENSORS_GB * 1e9) / 1e9
+		row = q4["GGUF_QUANTS"].get(build) or {}
+		shard1 = row.get("shard1")
+		if not shard1:                                  # a row no reader can read: no honest size
+			download = "?"
+		else:
+			shard2 = q4["GGUF_PLE_SHARDS"][row.get("ple", q4["GGUF_DEFAULT_PLE"])][1]
+			gb = shard1[1] + shard2 + mmproj
+			if row.get("mtp_in_file"):                  # the draft layer is blk.40 of shard 1: nothing fetched
+				download = round(gb / 1e9, 1)
+			elif fetch is None:                         # the fetch figure is not in the tree: do not guess
+				download = "?"
+			else:
+				download = round((gb + fetch) / 1e9, 1)
 		rows[f"{q4['FAMILY']}/{build}"] = {
-			"download_gb": round(gb, 1), "ram_gb": "?", "arena_gb": "?",
+			"download_gb": download, "ram_gb": "?", "arena_gb": "?",
 			"about": builds.get(build, "")}
 	return rows
 
@@ -1122,6 +1174,12 @@ def load():
 		q4tree = ast.parse(q4path.read_text(encoding="utf-8"), filename="qwen4_family.py")
 		q4 = _literal_assignments(q4tree)
 		q4["GGUF_MMPPROJ"] = _literal_dict(q4tree, "GGUF_FILES").get("mmproj")
+		if "GGUF_BUILDS" in q4 and "GGUF_QUANTS" not in q4:
+			q4["GGUF_QUANTS"] = _quant_rows(q4tree)     # 0.2.29: a GSQ row's computed mtp_bytes
+		fitpath = Path(os.environ.get("STRATA_CODE", DEFAULT_CODE)) / QWEN4_FIT_MODULE
+		if fitpath.is_file():                               # 0.2.26+ has it: the draft-layer fetch figure
+			q4["GGUF_MTP_FETCH_BYTES"] = _literal_assignments(
+				ast.parse(fitpath.read_text(encoding="utf-8"), filename="qwen4_fit.py")).get("GGUF_MTP_DOWNLOAD_BYTES")
 	q4names = {k: v for k, v in q4.items() if isinstance(v, (str, int, float, bool))}
 	for name, value in _assignments(setup):
 		if name == "FAMILIES" and isinstance(value, ast.Dict):

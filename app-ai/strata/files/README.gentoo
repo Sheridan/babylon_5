@@ -152,7 +152,7 @@ With USE=cuda/hip the component folder embeds GPU toolkit runtime libraries: the
 NVIDIA ones (libcudart, libcublas, libcublasLt, libnvrtc) fall under the NVIDIA CUDA
 EULA (LICENSE gains NVIDIA-CUDA), the ROCm ones under MIT. The folder carries
 LICENSE.txt, LICENSE-BUNDLED.txt (library -> license), LICENSE-CUDA-EULA.txt and
-upstream notices, the same texts under /usr/share/licenses/strata-0.2.28/.
+upstream notices, the same texts under /usr/share/licenses/strata-0.2.29/.
 
 Models
 ------
@@ -161,10 +161,11 @@ upstream installer downloads it as the service user strata (Server service above
 The host tools are strata-list-available, strata-download-model, strata-models-inspect,
 strata-list-installed and strata-rm-model. Gated families (swift, gyro) need an
 accepted license and an HF_TOKEN - strata-download-model --help says where it goes.
-The Qwen4-35B-A3B family (qwen4-35b-a3b: the Compact/Balanced/Ultra .strata builds
-and Unsloth's UD GGUF quants) runs on its own engine component, strata-q4-lite:
-the package builds it beside the main engine (shapes/q4_lite above) and the same
-ExecStartPre registers it; the instance id of e.g. Compact is strata@qwen4-35b-a3b-compact.
+The Qwen4-35B-A3B family (qwen4-35b-a3b: the Compact/Balanced/Ultra .strata builds,
+Unsloth's UD GGUF quants and ISTA-DASLab's GSQ-RCO GGUF builds) runs on its own engine
+component, strata-q4-lite: the package builds it beside the main engine (shapes/q4_lite
+above) and the same ExecStartPre registers it; the instance id of e.g. Compact is
+strata@qwen4-35b-a3b-compact.
 
 Other Strata installs and HIP
 -----------------------------
