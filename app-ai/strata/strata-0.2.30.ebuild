@@ -1091,7 +1091,7 @@ def _literal_dict(tree, name):
 
 def _quant_row_fields(node):
 	"""The fields of one GGUF_QUANTS row the catalog reads: shard1 (name, bytes,
-	sha256), ple and mtp_in_file."""
+	sha256), ple, mtp_in_file and backends."""
 	out = {}
 	if not isinstance(node, ast.Dict):
 		return out
@@ -1106,6 +1106,10 @@ def _quant_row_fields(node):
 			out["ple"] = _const(value)
 		elif name == "mtp_in_file" and isinstance(value, ast.Constant) and isinstance(value.value, bool):
 			out["mtp_in_file"] = value.value
+		elif name == "backends" and isinstance(value, ast.Tuple):
+			items = [_const(elt) for elt in value.elts]
+			if items and all(isinstance(item, str) for item in items):
+				out["backends"] = tuple(items)
 	return out
 
 def _quant_rows(tree):
@@ -1122,6 +1126,24 @@ def _quant_rows(tree):
 			return out
 	return {}
 
+#: The backends this package's engines are built for: the ebuild has no Intel USE flag
+#: and REQUIRED_USE allows cuda or hip only.  A build whose GGUF_QUANTS row names other
+#: backends exclusively (0.2.30: GSQ-RCO-Q2_K_XL, ("sycl",) - Intel Arc) can never run on
+#: them, and upstream's own list hides it there (qwen4_family.gsq_hidden: "its engine has
+#: no kernels for these files' expert types yet"), so the catalog does not offer it and
+#: strata-download-model refuses the pair before the download.  A row without the field
+#: (the UD quants) is offered everywhere.  Source of truth: the row's field, not the build
+#: name - if upstream opens a build for cuda/hip, the catalog offers it again by itself.
+PACKAGE_BACKENDS = ("cuda", "hip")
+
+def _build_offered(build, q4):
+	"""True when the package's engines take the build's expert types (PACKAGE_BACKENDS)."""
+	row = (q4.get("GGUF_QUANTS") or {}).get(build) or {}
+	backends = row.get("backends")
+	if not backends:
+		return True
+	return any(backend in PACKAGE_BACKENDS for backend in backends)
+
 def _qwen4_rows(q4):
 	"""The qwen4 build rows, keyed family/build: the download size of a fresh
 	install from the pinned file tables (a .strata build: the model, the PLE-Q4
@@ -1130,7 +1152,8 @@ def _qwen4_rows(q4):
 	the PLE shard its type names, the picture reader and, when the draft layer is
 	not in the model file, the tensors the install fetches for it), RAM/VRAM left
 	unknown - upstream fits those per machine at install (setup.py's qwen4_fit
-	calls, not readable statically)."""
+	calls, not readable statically).  Builds another backend's engine alone takes
+	are left out (PACKAGE_BACKENDS)."""
 	builds = q4["BUILD_ABOUT"]
 	rows = {}
 	ple_q4 = q4["FILES"][q4["PLE_FILES"]["Q4"]][0]
@@ -1143,6 +1166,8 @@ def _qwen4_rows(q4):
 	mmproj = (q4["GGUF_MMPPROJ"] or (0, 0))[1]
 	fetch = q4.get("GGUF_MTP_FETCH_BYTES")
 	for build in q4["GGUF_BUILDS"]:
+		if not _build_offered(build, q4):            # another backend's engine alone takes it: not offered
+			continue
 		row = q4["GGUF_QUANTS"].get(build) or {}
 		shard1 = row.get("shard1")
 		if not shard1:                                  # a row no reader can read: no honest size
@@ -1197,8 +1222,11 @@ def load():
 				if isinstance(key, ast.Attribute) and key.attr in q4names:
 					families[q4names[key.attr]] = _dict_fields(entry, q4names)
 	if "FAMILY" in q4 and "BUILDS" in q4 and q4["FAMILY"] in families:
-		for build in q4["BUILDS"] + q4["GGUF_BUILDS"]:
+		for build in q4["BUILDS"]:
 			pairs.append(f"{q4['FAMILY']}/{build}")
+		for build in q4["GGUF_BUILDS"]:
+			if _build_offered(build, q4):            # a build for another backend's engine only: not a pair
+				pairs.append(f"{q4['FAMILY']}/{build}")
 	# the pairs that can actually be installed live in the control module: a
 	# family/model only works when its files are complete, and that module is
 	# where upstream records it

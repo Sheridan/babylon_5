@@ -152,7 +152,7 @@ With USE=cuda/hip the component folder embeds GPU toolkit runtime libraries: the
 NVIDIA ones (libcudart, libcublas, libcublasLt, libnvrtc) fall under the NVIDIA CUDA
 EULA (LICENSE gains NVIDIA-CUDA), the ROCm ones under MIT. The folder carries
 LICENSE.txt, LICENSE-BUNDLED.txt (library -> license), LICENSE-CUDA-EULA.txt and
-upstream notices, the same texts under /usr/share/licenses/strata-0.2.29/.
+upstream notices, the same texts under /usr/share/licenses/strata-0.2.30/.
 
 Models
 ------
