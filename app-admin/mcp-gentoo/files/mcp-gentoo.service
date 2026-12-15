@@ -1,0 +1,35 @@
+[Unit]
+Description=MCP server for Gentoo package management
+# A daemon: logging goes to a single stderr handler and journald collects it
+# (docs/adr/0018-service-logging.md).
+# Start after the network is up: the server issues outbound fetches, and the
+# administrator may bind a non-loopback interface at their choice. The QEMU
+# fixture unit (tests/qemu/configuration/mcp-gentoo.service) carries the same
+# ordering.
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# Portage requires root, and the filesystem tools need root's full reach:
+# this unit runs WITHOUT a sandbox until the hardening pass re-establishes
+# restrictions from observed usage (docs/adr/0013-filesystem-sandbox-removal.md).
+# The interim guards are the server's own: the protection model (built-in
+# minimum plus the [protected_paths] configuration), the hard-coded rules
+# for / and the configuration file, loopback-only binding, and the bearer
+# token.
+Type=exec
+User=root
+
+# The unit carries no credential and references no credential file, and it
+# uses no EnvironmentFile=: the single configuration source is
+# /etc/portage/mcp-gentoo.toml, which the server reads itself (design
+# decision 4). The server fails to start when that file is absent, so a
+# missing configuration can never degrade into an open API.
+# The log level is a key in that same file ([logging] level), not an
+# environment variable — see docs/logging.md.
+ExecStart=/usr/bin/mcp-gentoo-server
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
