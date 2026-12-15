@@ -10,8 +10,9 @@ Layout
 * /usr/lib/strata/engine/<version>-linux-x86_64-<backend>/ - engine component
   folder (USE=cuda/hip): the binary, BUILD.json and, with USE=vision, the reader
 * /usr/lib/strata/shapes/q4_lite/engine/<version>-linux-x86_64-<backend>/ - the
-  Qwen4 engine component (USE=cuda/hip): the q4_lite engine, the .strata host
-  strata-q4-lite and, with USE=vision, its own reader
+  Qwen4 engine component (USE=cuda/hip): the q4_lite engine and, with USE=vision,
+  its own reader; on hip also the .strata host strata-q4-lite (since 0.2.32 the
+  cuda component carries no host - upstream's one engine)
 * /usr/lib/strata/engine-register - ExecStartPre of strata@.service, registering the
   component folder below
 * /etc/strata/instances.d/model-instance.conf - the default env file instances
@@ -46,7 +47,8 @@ point the lookup at the system tree - STRATA_COMPONENTS_DIR under Instances belo
 The Qwen4 component registers the same way: engine-register copies the newest
 installed folder to <components>/shapes/q4_lite/engine/ (upstream's hand-install
 layout, found there by manifest) - `strata components add-build` covers only the
-main engine.
+main engine. Unlike the main engine, an older shape copy is not retired
+automatically: the newest wins, and the old one can be removed by hand.
 
 The install recomputes the integrity manifest (Portage strips the engine after
 package_engine.py wrote it), so the installed folder passes Strata's check; one from a
@@ -152,7 +154,7 @@ With USE=cuda/hip the component folder embeds GPU toolkit runtime libraries: the
 NVIDIA ones (libcudart, libcublas, libcublasLt, libnvrtc) fall under the NVIDIA CUDA
 EULA (LICENSE gains NVIDIA-CUDA), the ROCm ones under MIT. The folder carries
 LICENSE.txt, LICENSE-BUNDLED.txt (library -> license), LICENSE-CUDA-EULA.txt and
-upstream notices, the same texts under /usr/share/licenses/strata-0.2.30/.
+upstream notices, the same texts under /usr/share/licenses/strata-0.2.32/.
 
 Models
 ------
@@ -161,10 +163,13 @@ upstream installer downloads it as the service user strata (Server service above
 The host tools are strata-list-available, strata-download-model, strata-models-inspect,
 strata-list-installed and strata-rm-model. Gated families (swift, gyro) need an
 accepted license and an HF_TOKEN - strata-download-model --help says where it goes.
-The Qwen4-35B-A3B family (qwen4-35b-a3b: the Compact/Balanced/Ultra .strata builds,
-Unsloth's UD GGUF quants and ISTA-DASLab's GSQ-RCO GGUF builds) runs on its own engine
-component, strata-q4-lite: the package builds it beside the main engine (shapes/q4_lite
-above) and the same ExecStartPre registers it; the instance id of e.g. Compact is
+The Qwen4-35B-A3B family (qwen4-35b-a3b: the .strata tiers, the UD and GSQ-RCO GGUF
+builds - the full list: strata-list-available) runs on its own engine component
+(strata-q4-lite): the package builds it beside the main engine (shapes/q4_lite
+above) and the same ExecStartPre registers it. Since 0.2.32 (upstream's one
+engine) on cuda every Qwen4 case - the .strata tiers and the GGUF builds alike -
+runs on that component's `strata`; on hip the .strata tiers keep the standalone
+host strata-q4-lite. The instance id of e.g. Compact is
 strata@qwen4-35b-a3b-compact.
 
 Other Strata installs and HIP

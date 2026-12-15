@@ -57,13 +57,19 @@ RDEPEND="
 
 CMAKE_USE_DIR="${S}/engine"
 VISION_BUILD="${WORKDIR}/${P}_vision_build"
-# The engine of the q4_lite shape (Qwen4-35B-A3B) needs two more builds, both
-# only when a GPU backend is enabled (drift audit 1.2a): the main tree
-# configured for the shape's geometry (program `strata`, the qwen4exp engine
-# the .strata and GGUF builds run on) and the standalone project
-# engine/src/q4lite (program `strata-q4-lite`, the host of .strata builds;
-# the main tree's CMake never builds it). One binary cannot serve both
-# geometries: the kernels are compiled per shape.
+# The engine of the q4_lite shape (Qwen4-35B-A3B) needs one more build, only
+# when a GPU backend is enabled (drift audit 1.2a): the main tree configured
+# for the shape's geometry (program `strata`, the qwen4exp engine every Qwen4
+# case runs on).  Upstream's one-engine decision (owner, 2026-12-14, release
+# 0.2.32): on cuda every Qwen4 case - the .strata tiers and the GGUF builds
+# alike - runs on that `strata` (the .strata tiers through its Q4S main route),
+# and a cuda q4_lite package must not hold the standalone host: upstream's
+# package_engine.py refuses one there (Q4LITE_PACKAGE_BACKENDS), as
+# build_cuda_linux.sh stopped building it (Q4LITE_IN_CUDA_PACKAGE=0).  The
+# standalone project engine/src/q4lite (program `strata-q4-lite`, the host of
+# the .strata builds; the main tree's CMake never builds it) is built for hip
+# only, where the shape component still carries it.  One binary cannot serve
+# both geometries: the kernels are compiled per shape.
 Q4LITE_BUILD="${WORKDIR}/${P}_q4lite_build"
 Q4HOST_BUILD="${WORKDIR}/${P}_q4host_build"
 
@@ -486,18 +492,16 @@ src_configure() {
 			-S "${S}/engine" -B "${Q4LITE_BUILD}" \
 			"${mycmakeargs[@]}" -DSTRATA_GEOMETRY=q4_lite \
 			|| die "q4_lite engine configure failed"
+	fi
 
-		# The standalone host of .strata builds (engine/src/q4lite: its own
-		# CMake project). Q4LITE_CUDA_ARCH wants the plain numbers - the
-		# project checks `"60" IN_LIST Q4LITE_CUDA_ARCH` for a Pascal fix, so
-		# a "-real" suffix would defeat it; ${T}/cuda-arch is one number per
-		# line (strata_cuda_archs_setup). The bundled zstd decoder and the
-		# STRATA_GGUF_MAIN_DISABLED define are what upstream's release passes
-		# (a second main() from gguf_reader.cpp would otherwise link in).
-		local q4archs="" qa
-		use cuda && while read -r qa; do
-			q4archs+="${q4archs:+;}${qa}"
-		done < "${T}/cuda-arch"
+	if use hip; then
+		# The standalone host of the .strata builds (engine/src/q4lite: its own
+		# CMake project), built for hip only: the one-engine decision keeps it
+		# out of every other backend's package, and package_engine.py refuses
+		# it in one (see the Q4LITE_BUILD comment above). The bundled zstd
+		# decoder and the STRATA_GGUF_MAIN_DISABLED define are what upstream's
+		# release passes (a second main() from gguf_reader.cpp would otherwise
+		# link in).
 		local host_args=(
 			-S "${S}/engine/src/q4lite"
 			-B "${Q4HOST_BUILD}"
@@ -513,26 +517,17 @@ src_configure() {
 			-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
 			-DCMAKE_SKIP_BUILD_RPATH=OFF
 			-DCMAKE_INSTALL_RPATH=\$ORIGIN
+			# the same sources through the hip_compat shim (Q4LITE_HIP sets
+			# CMAKE_HIP_ARCHITECTURES from Q4LITE_HIP_ARCH)
+			-DQ4LITE_HIP=ON "-DQ4LITE_HIP_ARCH=${hip_archs}"
 		)
-		use cuda && host_args+=(
-			"-DQ4LITE_CUDA_ARCH=${q4archs}"
-			"-DCMAKE_CUDA_HOST_COMPILER=${cuda_host}"
-		)
-		if use cuda && [[ -n ${cuda_host_flags} ]]; then
-			host_args+=( "-DCMAKE_CUDA_FLAGS=${cuda_host_flags}" )
-		fi
-		if use hip; then
-			# AMD: the same sources through the hip_compat shim (Q4LITE_HIP
-			# sets CMAKE_HIP_ARCHITECTURES from Q4LITE_HIP_ARCH)
-			host_args+=( -DQ4LITE_HIP=ON "-DQ4LITE_HIP_ARCH=${hip_archs}" )
-			local rocm="${EPREFIX}/usr/lib/llvm/roc"
-			if [[ -x "${rocm}/bin/clang++" ]]; then
-				host_args+=(
-					"-DCMAKE_HIP_COMPILER=${rocm}/bin/clang++"
-					"-DCMAKE_HIP_COMPILER_ROCM_ROOT=${EPREFIX}/usr"
-					"-DCMAKE_HIP_FLAGS=--rocm-path=${EPREFIX}/usr --rocm-device-lib-path=${rocm}/lib/llvm/amdgcn/bitcode"
-				)
-			fi
+		local rocm="${EPREFIX}/usr/lib/llvm/roc"
+		if [[ -x "${rocm}/bin/clang++" ]]; then
+			host_args+=(
+				"-DCMAKE_HIP_COMPILER=${rocm}/bin/clang++"
+				"-DCMAKE_HIP_COMPILER_ROCM_ROOT=${EPREFIX}/usr"
+				"-DCMAKE_HIP_FLAGS=--rocm-path=${EPREFIX}/usr --rocm-device-lib-path=${rocm}/lib/llvm/amdgcn/bitcode"
+			)
 		fi
 		cmake "${host_args[@]}" || die "strata-q4-lite configure failed"
 	fi
@@ -556,10 +551,15 @@ src_compile() {
 	fi
 
 	if use cuda || use hip; then
-		# the shape engine (`strata` at the q4_lite geometry) and the
-		# standalone host, the two programs the shape component carries
+		# the shape engine (`strata` at the q4_lite geometry), the one program
+		# the cuda shape component carries (one engine)
 		cmake --build "${Q4LITE_BUILD}" --parallel "$(makeopts_jobs)" \
 			--target strata || die "q4_lite engine build failed"
+	fi
+
+	if use hip; then
+		# the standalone host, the second program the hip shape component
+		# carries (upstream keeps it for AMD alone)
 		cmake --build "${Q4HOST_BUILD}" --parallel "$(makeopts_jobs)" \
 			--target strata-q4-lite || die "strata-q4-lite build failed"
 	fi
@@ -655,6 +655,8 @@ EOF
 			# floor for the NVIDIA driver the component needs; override per
 			# machine with STRATA_NVIDIA_DRIVER (e.g. in /etc/portage/env/) when
 			# the component is built against a newer CUDA userland than default
+			# (upstream's own 0.1.81 packages record 580.65 for cuda13 and 575.51
+			# for cuda12; the default stays the R570 floor this package has carried)
 			min_driver=( --min-driver "nvidia=${STRATA_NVIDIA_DRIVER:-570.124.06}" )
 		else
 			backend=hip
@@ -707,10 +709,14 @@ EOF
 		shape_bin="$(find "${Q4LITE_BUILD}" -maxdepth 2 -name strata -type f -perm -u+x | head -n 1)"
 		[[ -n ${shape_bin} ]] || die "q4_lite engine binary 'strata' not found in ${Q4LITE_BUILD}"
 		cp "${shape_bin}" "${src2}/strata" || die
-		local host_bin
-		host_bin="$(find "${Q4HOST_BUILD}" -maxdepth 2 -name strata-q4-lite -type f -perm -u+x | head -n 1)"
-		[[ -n ${host_bin} ]] || die "strata-q4-lite binary not found in ${Q4HOST_BUILD}"
-		cp "${host_bin}" "${src2}/strata-q4-lite" || die
+		if use hip; then
+			# the standalone host: the second program of the hip shape
+			# component (the one-engine decision keeps it out of the cuda one)
+			local host_bin
+			host_bin="$(find "${Q4HOST_BUILD}" -maxdepth 2 -name strata-q4-lite -type f -perm -u+x | head -n 1)"
+			[[ -n ${host_bin} ]] || die "strata-q4-lite binary not found in ${Q4HOST_BUILD}"
+			cp "${host_bin}" "${src2}/strata-q4-lite" || die
+		fi
 		# in-tree shared libraries of the shape engine, as the main staging
 		find "${Q4LITE_BUILD}" -maxdepth 2 \( -name '*.so' -o -name '*.so.*' \) -type f \
 			-exec cp -t "${src2}/" {} + 2>/dev/null
@@ -730,13 +736,15 @@ EOF
 		strata_stage_prepare "${src2}"
 
 		# upstream's own build checks (shape_build.sh): the staged engine must
-		# admit the shape's geometry and the host its version
+		# admit the shape's geometry, and the hip staging its host's version
 		local said
 		said="$(env LD_LIBRARY_PATH="${src2}" "${src2}/strata" --geometry 2>/dev/null | head -n 1)"
 		[[ ${said} == q4_lite ]] || die "the staged engine says --geometry '${said}', not q4_lite"
-		said="$(env LD_LIBRARY_PATH="${src2}" "${src2}/strata-q4-lite" --version 2>/dev/null | head -n 1)"
-		[[ ${said} == "strata-q4-lite ${engine_pv}" ]] \
-			|| die "strata-q4-lite --version says '${said}', not 'strata-q4-lite ${engine_pv}'"
+		if use hip; then
+			said="$(env LD_LIBRARY_PATH="${src2}" "${src2}/strata-q4-lite" --version 2>/dev/null | head -n 1)"
+			[[ ${said} == "strata-q4-lite ${engine_pv}" ]] \
+				|| die "strata-q4-lite --version says '${said}', not 'strata-q4-lite ${engine_pv}'"
+		fi
 
 		# the same BUILD.json as the main component: the same machine, version
 		# and arch list (package_engine.py writes the manifest's "shape" field
@@ -746,6 +754,11 @@ EOF
 			strata_hip_tuning "${src2}"
 		fi
 
+		# the host rides along only in the hip package: the one-engine decision
+		# keeps it out of the cuda one, and package_engine.py refuses a cuda
+		# q4_lite package that holds it (Q4LITE_PACKAGE_BACKENDS)
+		local -a shape_include=( )
+		use hip && shape_include+=( --include strata-q4-lite )
 		"${PYTHON}" "${S}/tools/packaging/package_engine.py" \
 			--src "${src2}" \
 			--backend "${backend}" \
@@ -754,7 +767,7 @@ EOF
 			"${min_driver[@]}" \
 			"${search_args[@]}" \
 			--shape q4_lite \
-			--include strata-q4-lite \
+			"${shape_include[@]}" \
 			--out "${ED}/usr/lib/strata/shapes/q4_lite/engine" \
 			|| die "shape package_engine.py failed"
 
@@ -1458,10 +1471,21 @@ pkg_postinst() {
 		elog "(helper /usr/lib/strata/engine-register); other users can"
 		elog "register it with:"
 		elog "  strata components add-build ${EPREFIX}/usr/lib/strata/engine/<folder>"
-		elog "The engine of the Qwen4 shape (strata-q4-lite) ships beside it"
-		elog "under ${EPREFIX}/usr/lib/strata/shapes/q4_lite/engine/ and is"
-		elog "registered the same way when an instance starts; nothing here"
-		elog "serves it by itself."
+		elog "The engine of the Qwen4 shape ships beside it under"
+		elog "  ${EPREFIX}/usr/lib/strata/shapes/q4_lite/engine/"
+		elog "and is registered the same way when an instance starts."
+		if use cuda; then
+			elog "Since 0.2.32 that component carries no strata-q4-lite"
+			elog "program (upstream's one-engine decision): every Qwen4"
+			elog "case - the .strata tiers and the GGUF builds alike -"
+			elog "runs on its own strata. A saved instance config that"
+			elog "still names the old host keeps running on it until the"
+			elog "regular move to the main engine (the first Load, 'strata"
+			elog "update'); nothing is downloaded for the move."
+		fi
+		elog "When upgrading, the previous shape component copy stays in"
+		elog "  ${EPREFIX}/var/lib/strata/.local/share/strata/components/shapes/q4_lite/engine/"
+		elog "(the newest wins); the old one can be removed by hand."
 	else
 		elog "Built without the cuda or hip USE flag: Strata has no CPU-only"
 		elog "engine upstream. Enable USE=cuda or USE=hip for the local engine,"
