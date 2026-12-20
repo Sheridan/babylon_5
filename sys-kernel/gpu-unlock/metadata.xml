@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>gorlov.maxim@gmail.com</email>
+		<name>Горлов Максим</name>
+	</maintainer>
+	<longdescription>gpu_unlock is an out-of-tree kernel module that removes
+	the tensor-core speed cap NVIDIA ships on GeForce RTX 20/30/40 cards,
+	before the proprietary NVIDIA driver loads. It is opt-in through the
+	gpu_unlock.targets= kernel command line parameter and is meant to be
+	loaded from the initramfs. The firmware it needs is generated locally
+	from the pinned NVIDIA 610.43.03 driver sources (USE=firmware); the
+	generated assets are covered by the NVIDIA license in addition to the
+	module's GPL-2 license.</longdescription>
+	<use>
+		<flag name="firmware">Download the pinned NVIDIA 610.43.03 driver inputs and generate the firmware assets the module loads</flag>
+	</use>
+	<upstream>
+		<remote-id type="github">Zagitta/gpu-unlock</remote-id>
+	</upstream>
+</pkgmetadata>

@@ -5,3 +5,4 @@ app-ai/strata:monitor - Enable the textual based strata monitor TUI
 app-ai/maya:cuda - Build the CUDA inference engines for NVIDIA GPUs
 app-ai/maya:hip - Build the ROCm/HIP inference engines for AMD GPUs
 app-ai/maya:vision - Build the image reader maya-vision for the multimodal web UI
+sys-kernel/gpu-unlock:firmware - Download the pinned NVIDIA 610.43.03 driver inputs and generate the firmware assets the module loads

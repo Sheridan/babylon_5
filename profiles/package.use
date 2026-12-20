@@ -5,3 +5,10 @@
 # `app-ai/strata -monitor` to build without it (this also drops the
 # dev-python/textual dependency).
 app-ai/strata monitor
+
+# The gpu_unlock module cannot unlock anything without the firmware it
+# generates from the pinned NVIDIA inputs, so the flag is on by default
+# for every user of this overlay.  Mask it with
+# `sys-kernel/gpu-unlock -firmware` to build the module alone (no
+# NVIDIA distfiles are downloaded, ~370 MB less to fetch).
+sys-kernel/gpu-unlock firmware

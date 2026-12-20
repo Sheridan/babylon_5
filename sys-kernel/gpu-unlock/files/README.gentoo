@@ -1,0 +1,152 @@
+gpu-unlock on Gentoo
+====================
+
+gpu_unlock removes the tensor-core speed cap NVIDIA ships on GeForce RTX
+20/30/40 cards. It is an out-of-tree kernel module that reprograms the
+cards' GSP booters before the proprietary NVIDIA driver loads, so the same
+stock driver then runs them at full FP16/BF16/TF32 rate. See the upstream
+README.md (installed next to this file) for the benchmarks and the list of
+supported cards.
+
+The module is opt-in: loaded without arguments it is a no-op and does
+nothing at all. It only unlocks the cards named on the kernel command
+line, and it has to run before the nvidia driver binds them, which is why
+the package installs a dracut drop-in that puts it into the initramfs.
+
+Enabling the unlock
+-------------------
+
+Add a gpu_unlock.targets= parameter to your kernel command line:
+
+  gpu_unlock.targets=all
+
+unlocks every supported card, or name them individually by PCI address
+(comma-separated, no spaces):
+
+  gpu_unlock.targets=0000:01:00.0,0000:02:00.0
+
+in the domain:bus:device.func form lspci shows. With GRUB, add the
+parameter to GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub and run
+grub-mkconfig -o /boot/grub/grub.cfg; with systemd-boot or UKIs, append
+it to the options line of your boot entry (or /etc/kernel/cmdline) and
+regenerate the entries.
+
+Then rebuild the initramfs so the module is in it, and reboot:
+
+  dracut -f
+
+The drop-in /usr/lib/dracut/dracut.conf.d/gpu-unlock.conf (installed by
+this package) adds "force_drivers+=gpu_unlock" for dracut; because the
+module declares every firmware path through MODULE_FIRMWARE(), dracut
+pulls the firmware files into the image by itself.
+
+With genkernel the dracut drop-in does not apply: add the gpu_unlock
+module and the firmware from /lib/firmware/gpu-unlock/ to your initramfs
+by hand (see genkernel(8)).
+
+Checking the result
+-------------------
+
+After the reboot, every targeted card should have been unlocked before
+nvidia loaded:
+
+  journalctl -k -b | grep gpu_unlock
+
+prints one "gpu_unlock: unlocked" line per card. An "unlock failed"
+line, or "no supported card at ..." for an address you named, means the
+module ran but could not do its job (see below for the common causes).
+
+  lspci -nnk | grep -A3 -i nvidia
+
+shows the nvidia driver bound to the cards, i.e. the ordering worked and
+the stock driver is what runs on top of the unlock. The unlock itself is
+not visible in lspci; the observable effect is throughput: tensor-core
+(FP16/BF16/TF32) workloads run up to twice as fast as with the cap in
+place.
+
+The package files
+-----------------
+
+  /lib/modules/<KV>/extra/gpu_unlock.ko
+      the module (built against the running kernel by portage; rebuilt
+      automatically through module-rebuild on kernel updates)
+
+  /lib/firmware/gpu-unlock/610.43.03/
+      the 16 firmware assets generated from the pinned NVIDIA 610.43.03
+      inputs (USE=firmware). This is the path the module requests them
+      from; modinfo gpu_unlock lists all of them.
+
+  /usr/lib/dracut/dracut.conf.d/gpu-unlock.conf
+      the dracut drop-in described above
+
+  /usr/share/licenses/gpu-unlock-2.0.0/
+      GPL-2.0.txt, CMP40HX-MIT.txt, NVIDIA-MIT.txt
+
+  /usr/share/licenses/gpu-unlock-firmware/
+      NVIDIA-LICENSE (the license of the extracted firmware) and the
+      upstream NOTICE.md, which explains that redistributing the
+      generated assets is not authorized
+
+  /usr/share/doc/gpu-unlock-2.0.0/
+      README.md (upstream) and README.gentoo (this file)
+
+mkinitcpio and initramfs-tools drop-ins of the upstream packages are
+deliberately not installed: they belong to other distributions; the
+upstream tree keeps its own copies.
+
+Resume after suspend
+--------------------
+
+Suspend powers the cards off, which silently resets the unlock. By
+default the module re-unlocks them on every resume ("gpu_unlock:
+unlocked again after resume" in the journal). To turn that off:
+
+  gpu_unlock.resume=0
+
+on the kernel command line, or at runtime through sysfs:
+
+  echo 0 > /sys/module/gpu_unlock/parameters/resume
+
+(0644: writable while the module is loaded; the boot-time value is what
+the pm notifier uses.)
+
+Disabling the unlock
+--------------------
+
+Remove gpu_unlock.targets= from the kernel command line (and, if you
+want, the package): without the parameter the loaded module is a no-op,
+so nothing happens until you name cards again. emerge --unmerge
+sys-kernel/gpu-unlock removes the module, the firmware and the dracut
+drop-in; a leftover gpu_unlock.targets= on the command line is then
+harmless.
+
+Built without USE=firmware
+--------------------------
+
+The module installs, but the firmware it needs does not: it cannot
+unlock anything (every attempt fails; without gpu_unlock.targets= it
+never gets that far). The firmware is generated from the NVIDIA inputs
+at build time, so there is nothing to install afterwards. If you keep
+the firmware somewhere else yourself, point the kernel at it without
+rebuilding the initramfs:
+
+  firmware_class.path=/path/containing/gpu-unlock
+
+on the kernel command line; the module then finds
+gpu-unlock/610.43.03/*.bin under that directory.
+
+Bumping the pinned NVIDIA version
+---------------------------------
+
+The firmware assets belong to one NVIDIA driver version (NV in the
+ebuild, 610.43.03 for now); a new upstream release pins a new one. To
+bump:
+
+  1. Update packaging/arch/PKGBUILD in the upstream checkout: the _nv
+     version, the two source URLs and their sha256sums.
+  2. In the ebuild: update NV (the SRC_URI URLs follow it) and COMMIT if
+     the upstream tree moved; run ebuild manifest to refresh the
+     checksums.
+  3. Rebuild: emerge =sys-kernel/gpu-unlock-<new>. The firmware path
+     (/lib/firmware/gpu-unlock/<NV>/) and the module's MODULE_FIRMWARE
+     paths carry the new version with them.
