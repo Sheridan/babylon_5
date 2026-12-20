@@ -52,8 +52,9 @@ Merge/рестарт на этом хосте (живой инстанс `strata
 
 ## 5. Отложенные live-проверки (только с явного согласия пользователя)
 
-- [ ] 5.1 Merge 0.2.32 на хосте разработки; рестарт `strata@qwen4-35b-a3b-ud-q4_k_xl`: `engine-register` перерегистрирует компонент 0.1.81 (stamp `/var/lib/strata/.strata-engine-added`); журнал инстанса без ошибок регистрации и `error while loading shared libraries`; инстанс отвечает (`/v1/models`, контрольный completion). Наблюдение за старой shape-копией 0.1.79 в state-каталоге (побеждает 0.1.81) — зафиксировать. По решению 13.12 merge и тест может выполнить пользователь сам — записать его результат.
+- [x] 5.1 Merge 0.2.32 на хосте разработки; рестарт `strata@qwen4-35b-a3b-ud-q4_k_xl`: `engine-register` перерегистрирует компонент 0.1.81 (stamp `/var/lib/strata/.strata-engine-added`); журнал инстанса без ошибок регистрации и `error while loading shared libraries`; инстанс отвечает (`/v1/models`, контрольный completion). Наблюдение за старой shape-копией 0.1.79 в state-каталоге (побеждает 0.1.81) — зафиксировать. По решению 13.12 merge и тест может выполнить пользователь сам — записать его результат.
       Проверка: `systemctl is-active strata@qwen4-35b-a3b-ud-q4_k_xl` = active; журнал чист; ответы инстанса получены; результаты записаны в tasks.md.
+      (Сделано 20.12: пользователь смержил и протестировал на хосте сам; результат по его ответу: инстанс `strata@qwen4-35b-a3b-ud-q4_k_xl` активен, журнал чист (ошибок регистрации и `error while loading shared libraries` нет), сервер отвечает. Побочная находка теста: `systemctl enable strata@qwen4-35b-a3b-ud-q4_k_xl` завершается ошибкой «The unit files have no installation config» — у `strata@.service` нет секции `[Install]` (шаблон намеренно её не содержал); это не последствие merge, а существовавшая проблема шаблона, расхождение с README («systemctl enable --now strata@<id>») и сценарием спеки «Явное включение» — вынесена в change bump-strata-ebuild-0-2-35. Наблюдение за старой shape-копией 0.1.79 пользователь не детализировал.)
 
 ## Workflow follow-up
 
