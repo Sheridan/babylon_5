@@ -1,0 +1,41 @@
+# Proposal
+
+## Why
+
+Апстрим выпустил Strata 0.2.35 (движок 0.1.85), завершив решение «one engine» для AMD: `tools/packaging/package_engine.py` 0.1.85 объявляет `Q4LITE_PACKAGE_BACKENDS = ()` — программа-хост `strata-q4-lite` не входит более ни в один компонент, и hip-ветка эбилда 0.2.32 (сборка и упаковка standalone-хоста) падает на пакетировании с «refusing to package». Одновременно в оверлее накопились три структурных проблемы: (1) живой инстанс `strata@qwen4-35b-a3b-ud-q4_k_xl` работает на shape-компоненте (`component:strata-q4-lite` в run-config), а сборка основного движка (flash_next) для Qwen4-only хоста — лишняя, и исключить её нельзя; (2) systemd-шаблон `strata@.service` намеренно без секции `[Install]`, из-за чего `systemctl enable strata@<id>` завершается ошибкой «The unit files have no installation config» — при том что README («To keep serving across boots: systemctl enable --now strata@<id>») и сценарий спеки «Явное включение» обещают обратное; (3) практика bump'ов через `git mv` уничтожает ebuild предыдущей версии, откат на неё невозможен.
+
+## What Changes
+
+- **BREAKING** Разделение пакета по движкам:
+  - `app-ai/strata` становится базовым пакетом: CLI, сервер, модельные инструменты, systemd-юнит, пользователь сервиса — C++-сборки нет.
+  - Новый `app-ai/strata-engine` — основной движок (геометрия flash_next, корень `/usr/lib/strata/engine/`); новый `app-ai/strata-engine-q4-lite` — движок формы (геометрия q4_lite, корень `/usr/lib/strata/shapes/q4_lite/engine/`).
+  - Общая поверхность сборки (детект архитектур GPU хоста, диапазон host-компилятора CUDA, применение CFLAGS к GPU-ядрам, hip-архитектуры и tuning-staging, замыкание runtime-библиотек и бандлинг лицензий, вызов `package_engine.py`, manifest-refresh/estrip) переезжает в новый `eclass/strata-engine.eclass`; engine-ebuild'ы тонкие.
+  - **BREAKING** USE-флаги: у base уходят `cuda`, `hip`, `vision`; появляются `main-engine` и `q4lite` — ровно один через `REQUIRED_USE="^^ ( main-engine q4lite )"` («один движок за раз», решение владельца 20.12); дефолтов оверлей не выставляет: выбор движка — за хостом (`/etc/portage/package.use`), тот же паттерн, что у бэкендов `cuda`/`hip` движков. RDEPEND-пин `=app-ai/strata-engine-${PV}` — lockstep версий portage обеспечивает сам. **BREAKING**: установка CLI-only без движка упразднена (монолит допускал `?? ( cuda hip )` — оба выключены); пакеты движков блокируют друг друга (`!app-ai/strata-engine-q4-lite` и зеркало), поэтому «один за раз» выполняется и при прямом emerge обоих. `vision` переезжает в каждый пакет движка: ридер пакуется в свой компонент (механика стейджинга уже есть), `package_engine.py` проверяет пару ридер/архитектуры.
+  - Зависимости ацикличны: движки НЕ зависят от base — регистрация компонента происходит в рантайме через `engine-register` (ExecStartPre инстанса), а merge движка не требует CLI.
+- Утилиты дерева движка (`strata-gguf` — инспектор GGUF, `strata-dequant` — самопроверка декванта, `strata-plan` — калькулятор VRAM-плана; рантайм их не вызывает) несут оба пакета движков: взаимное исключение делает файловую коллизию недостижимой (решение владельца 20.12).
+- Bump 0.2.32 → 0.2.35: движок 0.1.85 (читается из `engine/CMakeLists.txt` автоматически); удаление hip-сборки хоста `strata-q4-lite` (configure/compile/copy/`--include`/`--version`-проверка); постинст и README — one engine и на hip, `STRATA_QWEN4_ON_MAIN` retired.
+- Новое правило оверлея: держать ebuild предыдущей версии для отката. `strata-0.2.32.ebuild` (monolith) остаётся как граница отката; версионно-зависимые файлы новых версий — в `files/<PV>/`, flat-`files/` остаётся набором 0.2.32 плюс версионно-независимые скрипты (ebuild 0.2.32 не правится вообще).
+- `[Install] WantedBy=multi-user.target` в шаблоне `strata@.service`: `systemctl enable strata@<id>` создаёт wants-симлинк только явно указанного инстанса; merge по-прежнему ничего не включает и не запускает.
+- `engine-register` становится multi-root: glob всех корней компонентов (`engine/`, `shapes/*/engine/`, в будущем `nemochonk/engine/`), отсутствующий корень — тихий no-op (механика shapes-цикла уже такая).
+- Out of scope: NemoChonk (апстрим поставляет предсобраный `strata-nemochonk` 0.1.85; в будущем — отдельный пакет `strata-engine-nemochonk` и новый корень компонентов, не в этом change'е).
+
+## Capabilities
+
+### New Capabilities
+
+- `strata-engine-packaging`: наблюдаемое поведение пакетов движков `app-ai/strata-engine*` — доступность из оверлея и lockstep-версия, сборка по GPU USE-флагам, нацеленность на оборудование собирающей машины, host-компилятор из тулкита, лицензионный бандлинг GPU-рантаймов, самосогласованность манифеста целостности, самодостаточность артефактов по библиотекам, vision как свойство компонента, сборка без сети и без моделей, правило «предыдущий ebuild» для пакетов движков.
+
+### Modified Capabilities
+
+- `strata-packaging`: состав и версия base-пакета (0.2.35, без C++-сборок); выбор движков USE-флагами с lockstep-пином — ровно один (`^^ ( main-engine q4lite )`, «один движок за раз»), дефолтов оверлей не выставляет, CLI-only установка без движка упразднена (BREAKING); правило «два ebuild» и `files/<PV>/`; системный сервис — включаемый шаблон (`[Install]`, сценарий «Явное включение» становится истинным); предстартовая регистрация движка — multi-root; README — описание разделения и миграция USE-флагов. Десять требований про сборку движка (GPU-флаги, форма-компонент, архитектуры, host-компилятор, vision, бандлинг лицензий, минимальный драйвер, манифест-целостность, самодостаточность библиотек, сборка без сети) переезжают в `strata-engine-packaging`: REMOVED из `strata-packaging`, ADDED с переносом сценариев в новом; требование «Установка без GPU-флагов сохраняет рабочий CLI и сервер» REMOVED (при `^^` установка без движка невозможна).
+
+## Impact
+
+- Новые файлы: `eclass/strata-engine.eclass`; `app-ai/strata-engine/{strata-engine-0.2.35.ebuild,metadata.xml,Manifest}`; `app-ai/strata-engine-q4-lite/{strata-engine-q4-lite-0.2.35.ebuild,metadata.xml,Manifest}`; `app-ai/strata/strata-0.2.35.ebuild` (base) и `app-ai/strata/files/0.2.35/{strata.template.service,README.gentoo,strata-engine-register}`.
+- `app-ai/strata/strata-0.2.32.ebuild` НЕ меняется (monolith, граница отката); flat-`files/` остаётся его набором (`strata.template.service` без `[Install]`, README 0.2.32, одно-корневой `strata-engine-register`, `library_check.py`, модельные скрипты).
+- `app-ai/strata/Manifest`: записи base-0.2.35 и distfile `strata-0.2.35.tar.gz` (57 249 617 Б, sha256 `d7da4ad439b1e5327a65f99f946695814155bebc5709bb5c85261b3df2b43adb`); записи 0.2.32 сохраняются. Manifest'ы новых пакетов движков — отдельно.
+- `profiles/use.local.desc` и `profiles/package.use`: описания `main-engine`/`q4lite` (base — ровно один через `REQUIRED_USE="^^ ( ... )"`, дефолтов оверлей не выставляет: выбор за хостом) и `cuda`/`hip`/`vision` (движки); в `package.use` оверлея остаётся только `monitor`. Устаревшие записи `app-ai/strata cuda|hip|vision` portage игнорирует с предупреждением — миграционный текст в постинсте и README.
+- Живой инстанс `strata@qwen4-35b-a3b-ud-q4_k_xl` (хост spc): хост настраивает флаг `q4lite` (решение 20.12), после merge набора base+shape-движок multi-root `engine-register` регистрирует компонент формы (корень основного движка пуст — тихий no-op); рестарт инстанса переходит на 0.1.85 (run-config хранит `component:`-ссылку, не путь). Live-проверки установки и запуска strata на localhost (spc) доступны — подтверждение владельца 20.12.
+- Сборка: distfile 0.2.35 кладётся в DISTDIR; проверка `package_engine.py` 0.1.85 на отказ hip-хоста (синтетика, как в bump'е 0.2.32 п. 1.2в); каталог-хелпер над 0.2.35 уже прогнан в exploration — 22 сборки Qwen4, без изменений.
+- Незакоммиченный change `add-strata-model-calibrate` не трогается (его Impact ссылается на monolith-ebuild — правка за ним самим при архивации).
+- Out of scope: NemoChonk и расширение каталог-хелпера семьёй nemochonk; хост `strata-q4-lite` (упразднён апстримом); split-откат через границу monolith→split (правило: сначала unmerge движков — документируется, не автоматизируется).
