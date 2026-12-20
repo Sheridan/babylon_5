@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>gorlov.maxim@gmail.com</email>
+		<name>Горлов Максим</name>
+	</maintainer>
+	<longdescription>Strata's main inference engine component (flash_next
+	geometry): the C++ engine binary with its bundled GPU runtime libraries
+	and the diagnostic utilities, installed as a version-stamped component
+	folder under /usr/lib/strata/engine/. The base package's engine-register
+	makes it available to the strata@ service instances when one starts. The
+	CUDA build bundles the vendor runtime libraries into the component
+	folder, so parts of the installed files are covered by the NVIDIA-CUDA
+	license in addition to Strata's own MIT license.</longdescription>
+	<use>
+		<flag name="cuda">Build the CUDA inference engine for NVIDIA GPUs</flag>
+		<flag name="hip">Build the ROCm/HIP inference engine for AMD GPUs</flag>
+		<flag name="vision">Build the image reader for the multimodal web UI, packed into this engine's component</flag>
+	</use>
+	<upstream>
+		<remote-id type="github">Niko1221/Strata</remote-id>
+	</upstream>
+</pkgmetadata>

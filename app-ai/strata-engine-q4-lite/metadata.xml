@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>gorlov.maxim@gmail.com</email>
+		<name>Горлов Максим</name>
+	</maintainer>
+	<longdescription>Strata's q4_lite shape engine component for the
+	Qwen4-35B-A3B family: the C++ engine binary (q4_lite geometry) with its
+	bundled GPU runtime libraries and the diagnostic utilities, installed as a
+	version-stamped component folder under
+	/usr/lib/strata/shapes/q4_lite/engine/. Every Qwen4 case — the .strata
+	tiers and the GGUF builds alike — runs on this component's strata (the
+	standalone strata-q4-lite host is gone from every package since upstream's
+	one-engine decision). The base package's engine-register makes it available
+	to the strata@ service instances when one starts. The CUDA build bundles
+	the vendor runtime libraries into the component folder, so parts of the
+	installed files are covered by the NVIDIA-CUDA license in addition to
+	Strata's own MIT license.</longdescription>
+	<use>
+		<flag name="cuda">Build the CUDA inference engine for NVIDIA GPUs</flag>
+		<flag name="hip">Build the ROCm/HIP inference engine for AMD GPUs</flag>
+		<flag name="vision">Build the image reader for the multimodal web UI, packed into this engine's component</flag>
+	</use>
+	<upstream>
+		<remote-id type="github">Niko1221/Strata</remote-id>
+	</upstream>
+</pkgmetadata>

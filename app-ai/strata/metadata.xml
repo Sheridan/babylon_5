@@ -16,6 +16,8 @@
 		<flag name="hip">Build the ROCm/HIP inference engine for AMD GPUs</flag>
 		<flag name="vision">Build the image reader for the multimodal web UI, installed next to the engine component</flag>
 		<flag name="monitor">Enable the textual based strata monitor TUI</flag>
+		<flag name="main-engine">Install the main engine (app-ai/strata-engine); exactly one of main-engine/q4lite, the overlay sets no default</flag>
+		<flag name="q4lite">Install the Qwen4 shape engine (app-ai/strata-engine-q4-lite); exactly one of main-engine/q4lite, the overlay sets no default</flag>
 	</use>
 	<upstream>
 		<remote-id type="github">Niko1221/Strata</remote-id>

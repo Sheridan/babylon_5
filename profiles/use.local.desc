@@ -1,7 +1,12 @@
-app-ai/strata:cuda - Build the CUDA inference engine for NVIDIA GPUs
-app-ai/strata:hip - Build the ROCm/HIP inference engine for AMD GPUs
-app-ai/strata:vision - Build the image reader for the multimodal web UI, installed next to the engine component
+app-ai/strata:main-engine - Install the main engine (app-ai/strata-engine); exactly one of main-engine/q4lite, the overlay sets no default
+app-ai/strata:q4lite - Install the Qwen4 shape engine (app-ai/strata-engine-q4-lite); exactly one of main-engine/q4lite, the overlay sets no default
 app-ai/strata:monitor - Enable the textual based strata monitor TUI
+app-ai/strata-engine:cuda - Build the CUDA inference engine for NVIDIA GPUs
+app-ai/strata-engine:hip - Build the ROCm/HIP inference engine for AMD GPUs
+app-ai/strata-engine:vision - Build the image reader for the multimodal web UI, installed inside the engine component
+app-ai/strata-engine-q4-lite:cuda - Build the CUDA Qwen4 shape engine for NVIDIA GPUs
+app-ai/strata-engine-q4-lite:hip - Build the ROCm/HIP Qwen4 shape engine for AMD GPUs
+app-ai/strata-engine-q4-lite:vision - Build the image reader for the multimodal web UI, installed inside the engine component
 app-ai/maya:cuda - Build the CUDA inference engines for NVIDIA GPUs
 app-ai/maya:hip - Build the ROCm/HIP inference engines for AMD GPUs
 app-ai/maya:vision - Build the image reader maya-vision for the multimodal web UI
