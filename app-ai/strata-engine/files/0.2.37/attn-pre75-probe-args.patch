@@ -1,0 +1,27 @@
+Upstream bug in Strata 0.2.37, fixed locally until upstream picks it up
+(still present on main as of 2026-12-21; reported):
+
+attn_pf_dev() probes the PF instance of attn_chunk_kernel_pre75 with
+"<1, 8, false, 16>" - the literal 16 lands on the fourth template
+parameter, "bool SWAP_XZ", instead of the fifth, "int VC_ = 4". An
+integer literal is not a valid explicit argument for a bool template
+parameter: every GNU host compiler (14, 15, 16 tested) refuses the
+translation unit with "insufficient contextual information to determine
+type", so any CUDA build fails to compile (STRATA_ATTN_PRE75_BUILT is
+defined for all of them; the EDG device pass is lenient, the gcc host
+pass is not). The launch site of the very same PF instance 478 lines
+below reads "attn_chunk_kernel_pre75<1, 8, false, false, 16>" (VC_ = 16,
+the empty-body-on-other-arch instance the probe's ptxVersion == 86 check
+describes) - that is the intended argument list.
+
+--- a/engine/src/kernels/cuda/qsa_decode_attn.cu
++++ b/engine/src/kernels/cuda/qsa_decode_attn.cu
+@@ -2923,7 +2923,7 @@
+         cudaFuncAttributes fa{};
+         const bool ok = cudaDeviceGetAttribute(&ma, cudaDevAttrComputeCapabilityMajor, d) == cudaSuccess &&
+                         cudaDeviceGetAttribute(&mi, cudaDevAttrComputeCapabilityMinor, d) == cudaSuccess && ma == 8 && mi == 6 &&
+-                        cudaFuncGetAttributes(&fa, (const void*) attn_chunk_kernel_pre75<1, 8, false, 16>) == cudaSuccess &&
++                        cudaFuncGetAttributes(&fa, (const void*) attn_chunk_kernel_pre75<1, 8, false, false, 16>) == cudaSuccess &&
+                         fa.ptxVersion == 86;   // (a compute_80 PTX JIT reads binaryVersion 86, with the empty body)
+         if (!ok) (void) cudaGetLastError();
+         return ok;
