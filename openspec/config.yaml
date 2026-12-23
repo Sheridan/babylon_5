@@ -8,6 +8,13 @@ schema: spec-driven
 #   context: |
 #     Designs and tasks must cover Windows, macOS, and Linux
 #     Write all artifacts in Spanish
+context: |
+  При обновлении пакета оверлея рядом с текущим хранится ровно одна предыдущая
+  версия пакета: ebuild предыдущего PV не удаляется, откат
+  `emerge =<pkg>-<prev PV>` должен оставаться возможным. Правило действует для
+  всех пакетов репозитория, независимо от наличия требования в спек пакета.
+  Исключение — live-ebuild `9999`: если он есть, не удаляется (ресинхронизируется
+  на месте).
 
 # Per-artifact rules (optional)
 # Add custom rules for specific artifacts.
@@ -30,3 +37,14 @@ schema: spec-driven
 #     archive:
 #       guidance:
 #         - Summarize the archive outcome before finishing
+lifecycle:
+  actions:
+    commit-and-push:
+      title: Commit и push после архивации
+      instructions: |
+        После завершения `openspec archive` выполнить git commit и git push
+        получившихся изменений оверлея (архив change'а и обновлённые спекы).
+  triggers:
+    - on: change.archive.completed
+      action: commit-and-push
+      mode: auto
