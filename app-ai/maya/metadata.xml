@@ -6,12 +6,13 @@
 		<name>Горлов Максим</name>
 	</maintainer>
 	<longdescription>Project Maya runs the biggest open MoE models (GLM-5.3-Flash,
-	DeepSeek-V4.1-Flash, MiniMax-M3.1-Flash, Hy4-Flash, Ling-3.2-air, Inkling 2)
-	on local GPUs: per-model C++ engines that keep the hot experts in VRAM and
-	RAM and read the rest from NVMe, a browser dashboard and an OpenAI- and
-	Anthropic-compatible API. The package pre-builds the engines and seeds the
-	upstream build stamps, so the setup only downloads models. The HIP/Radeon
-	side is best-effort: upstream validates new releases on NVIDIA first.</longdescription>
+	DeepSeek-V4.1-Flash, MiniMax-M3.1-Flash, Hy4-Flash, Ling-3.2-air, Inkling 2,
+	Mistral 5 Nano, Qwen4-35B-A3B) on local GPUs: per-model C++ engines that
+	keep the hot experts in VRAM and RAM and read the rest from NVMe, a browser
+	dashboard and an OpenAI- and Anthropic-compatible API. The package
+	pre-builds the engines and seeds the upstream build stamps, so the setup
+	only downloads models. The HIP/Radeon side is best-effort: upstream
+	validates new releases on NVIDIA first.</longdescription>
 	<use>
 		<flag name="cuda">Build the CUDA inference engines for NVIDIA GPUs</flag>
 		<flag name="hip">Build the ROCm/HIP inference engines for AMD GPUs</flag>

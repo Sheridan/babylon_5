@@ -7,8 +7,9 @@ Layout
   (the venv .venv below the tree pins it; pip is never involved)
 * /opt/maya - the upstream tree: maya.py, serve/, tools/, the engine sources
   (upstream fingerprints them at every --setup) and the pinned ggml
-* /opt/maya/build/maya{,-ds4,-mm3,-hy4,-ik2,-ling} - the engines, compiled by
-  Portage at merge time and stamped as upstream's own builds
+* /opt/maya/build/maya{,-ds4,-mm3,-hy4,-ik2,-ling,-qwen4moe,-nemochonk} - the
+  engines, compiled by Portage at merge time and stamped as upstream's own
+  builds (qwen4moe/nemochonk join with USE=cuda or USE=hip, like the rest)
 * /opt/maya/build-vision/bin/maya-vision - USE=vision picture reader
 * /opt/maya/data/ - the one folder the server may write in the tree
   (root:maya, 0775: its hy4/ik2 measurement files)
@@ -97,7 +98,9 @@ Engine notes
 ------------
 * USE=cuda builds for this PC's card (pkg_pretend reads its compute
   capability); SASS only, no PTX, unless MAYA_CUDA_PTX=yes. maya-ling needs
-  sm_70+ and is simply absent on older cards.
+  sm_70+ and is simply absent on older cards; maya-qwen4moe and
+  maya-nemochonk (v1.2.x) follow the same floor - sm_70+, or sm_60 on a
+  Pascal-only machine.
 * USE=hip is best-effort: upstream validates new releases on NVIDIA first.
   MAYA_HIP_ARCHS="gfx1100;gfx1201" selects the targets (the build always
   passes MAYA_PREFILL_MMQ=ON, without which the HIP tree does not link).
@@ -114,9 +117,16 @@ Engine notes
 Sizes and licenses
 ------------------
 Model files (tens to hundreds of GB) download from Hugging Face at the
-operator's word; each model's own license applies to it. The package itself
-is MIT; the repository's LICENSE.* texts are the model licenses' copies,
-installed as documentation.
+operator's word; each model's own license applies to it - the repository's
+LICENSE.* texts are the model licenses' copies and LICENSES.md indexes them
+(both installed as documentation). The package itself is MIT, except the
+Qwen4 and NemoChonk engine folders (src/qwen4moe, src/nemochonk and their
+tools/tests/docs), which carry the Project Maya Attribution License 1.0 -
+MIT plus an attribution condition; their texts ship with the installed tree
+unchanged, and the notices are:
+
+    Qwen4 engine by Peasant Smith / Project Maya - https://github.com/mw00/project-maya
+    Mistral 5 Nano engine by Peasant Smith / Project Maya - https://github.com/mw00/project-maya
 
 The deepseek-* setups need the Python module "tokenizers" (the Engram token
 map); it has no ebuild in ::gentoo or ::guru yet, so those downloads stop at
