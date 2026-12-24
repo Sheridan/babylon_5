@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Read the Basalt model catalog out of the installed tree without running it.
+
+docs/models/models.json is upstream's machine-readable catalog ("lists the
+same models for programs to read", docs/models/index.md): id, name, type,
+maxContext, input, maxGpus, expertsInRam, pack (the Hugging Face repository
+or null), packs (the published pack file names, smallest first), guide,
+recommend{kv,context} and successor. The tree is only parsed (json), never
+imported or executed.
+
+The catalog does not carry the architecture id of each model - upstream keeps
+that mapping in the docs/models/index.md prose table ("Architecture id" row)
+and in the engine registry source, which the release tree does not ship - so
+the table below carries it and is checked against the catalog's ids on every
+run: a model upstream added or renamed shows up with arch "?" and a warning
+on stderr instead of silently stale data.
+
+Whether an architecture is compiled into the engine is answered by the built
+marker the ebuild writes at merge time (/usr/lib/basalt/built-models, one
+architecture per line, exactly the list that went into -DBASALT_MODELS):
+BUILT yes/no per model, "?" when the architecture is unknown or the marker
+is missing.
+
+Subcommands:
+	models [filter]     catalog rows, TAB-separated:
+				id<TAB>slug<TAB>type<TAB>built<TAB>packs<TAB>note
+				(note: "superseded by <id>" / "no published pack" / -);
+				the filter is a case-insensitive substring of id/name/slug
+	show <id>           everything known about one model, key=value lines
+	packs <id>          the published pack file names, one per line
+	arch <id>           the architecture id of the model ("?" when unknown)
+	slug <id>           the instance id the model downloads as
+	repo <id>           the Hugging Face repository of the model (empty: none)
+	id <slug>           the catalog id a slug was derived from (reverse)
+
+An <id> is the catalog id ("Qwen4-35B-A3B"); a slug ("qwen4-35b-a3b") or a
+case/punctuation-insensitive form resolves to the same model. Exit 2 for an
+unknown id/slug (message on stderr).
+
+Environment: BASEALT_CODE points at the installed Basalt tree (a test hook;
+default /opt/basalt). BASEALT_BUILT points at the built marker (a test hook;
+default /usr/lib/basalt/built-models).
+"""
+
+import json
+import os
+import re
+import sys
+
+DEFAULT_CODE = "/opt/basalt"
+DEFAULT_BUILT = "/usr/lib/basalt/built-models"
+
+# The architecture id of every catalog model. Source: the "Architecture id"
+# row of docs/models/index.md (the catalog itself does not carry it); the
+# engine registry source that feeds that row is not part of the release tree.
+# Qwen3.8-Flash-Next and Qwen4-35B-A3B share qwen4exp; the three Gemma-4
+# entries share gemma4. Checked against the catalog's ids on every run.
+ARCH = {
+	"Qwen3.8-Flash-Next": "qwen4exp",
+	"DeepSeek-V4.1-Flash": "deepseek41",
+	"Qwen3.8-27B": "qwen35",
+	"Qwen4-35B-A3B": "qwen4exp",
+	"Qwen3.6-35B-A3B": "qwen35moe",
+	"Hy4-flash": "hy4flash",
+	"Inkling-2-Mini": "inkling2",
+	"ERNIE-5.5-Flash": "ernie55",
+	"Gemma-4-26B-A4B": "gemma4",
+	"Gemma-4-31B": "gemma4",
+	"Gemma-4-12B": "gemma4",
+	"GLM-5.3-Flash": "glm5next",
+	"Mistral-5-Nano": "mistral5",
+	"Muse-Glimmer-1.5-30B": "museglimmer",
+}
+
+
+def die(msg):
+	print("basalt-catalog: %s" % msg, file=sys.stderr)
+	sys.exit(2)
+
+
+def warn(msg):
+	print("basalt-catalog: %s" % msg, file=sys.stderr)
+
+
+def load_models():
+	path = os.path.join(os.environ.get("BASEALT_CODE", DEFAULT_CODE),
+			    "docs/models/models.json")
+	try:
+		with open(path, encoding="utf-8") as handle:
+			models = json.load(handle)["models"]
+	except OSError as exc:
+		die("cannot read the catalog (%s): does app-ai/basalt seem to be installed?" % exc)
+	except (ValueError, KeyError) as exc:
+		die("the catalog is unreadable (%s): %s" % (path, exc))
+	# the arch table drift check: loud, never silent
+	known = {m.get("id") for m in models}
+	missing = sorted(set(ARCH) - known)
+	unknown = sorted(known - set(ARCH))
+	if missing:
+		warn("the arch table names ids the catalog no longer carries: %s" % ", ".join(missing))
+	if unknown:
+		warn("the catalog carries ids the arch table does not know: %s "
+		     "(upstream added a model? answer its arch with '?'; update the table)"
+		     % ", ".join(unknown))
+	return models
+
+
+def built_archs():
+	path = os.environ.get("BASEALT_BUILT", DEFAULT_BUILT)
+	try:
+		with open(path, encoding="utf-8") as handle:
+			return {line.strip() for line in handle if line.strip()}
+	except OSError:
+		return None
+
+
+def arch_of(model):
+	return ARCH.get(model["id"], "?")
+
+
+def built_of(model, built):
+	if built is None:
+		return "?"
+	arch = arch_of(model)
+	if arch == "?":
+		return "?"
+	return "yes" if arch in built else "no"
+
+
+def slug_of(model_id):
+	"""The instance id a model downloads as: lower case, punctuation runs to '-'."""
+	return re.sub(r"[-_. ]+", "-", model_id.lower())
+
+
+def note_of(model):
+	if model.get("successor"):
+		return "superseded by %s" % model["successor"]
+	if not model.get("pack"):
+		return "no published pack"
+	return "-"
+
+
+def resolve(models, name):
+	"""The catalog entry an <id>/slug names: exact id, exact slug, or the
+	case/punctuation-insensitive form of either."""
+	for model in models:
+		if name == model["id"]:
+			return model
+	target = re.sub(r"[-_. ]+", "", name.lower())
+	for model in models:
+		if target == re.sub(r"[-_. ]+", "", slug_of(model["id"])):
+			return model
+	die("unknown model '%s'; the catalog: basalt-list-available" % name)
+
+
+def main(argv):
+	command = argv[0] if argv else ""
+
+	# help answers without an installed tree (the maya-catalog arrangement):
+	# the catalog and the built marker are loaded only for the real work
+	if command in ("-h", "--help", "help"):
+		print(__doc__.split("Subcommands:")[0].strip())
+		print()
+		print("Subcommands:")
+		print(__doc__.split("Subcommands:")[1].split("An <id>")[0].strip())
+		return 0
+
+	models = load_models()
+	built = built_archs()
+
+	if command == "models":
+		wanted = argv[1] if len(argv) > 1 else ""
+		wanted_l = wanted.lower()
+		rows = 0
+		for model in models:
+			slug = slug_of(model["id"])
+			if wanted_l and wanted_l not in model["id"].lower() \
+					and wanted_l not in model.get("name", "").lower() \
+					and wanted_l not in slug:
+				continue
+			print("\t".join((model["id"], slug, model.get("type", "?"),
+				     built_of(model, built),
+				     str(len(model.get("packs") or [])),
+				     note_of(model))))
+			rows += 1
+		if wanted and not rows:
+			die("no catalog model matches '%s'" % wanted)
+		return 0
+
+	if len(argv) < 2:
+		die("usage: basalt-catalog models [filter]|show <id>|packs <id>"
+		    "|arch <id>|slug <id>|repo <id>|id <slug>")
+	model = resolve(models, argv[1])
+	slug = slug_of(model["id"])
+
+	if command == "show":
+		rec = model.get("recommend") or {}
+		kv = (rec.get("kv") or [""])[0]
+		lines = [
+			("id", model["id"]),
+			("name", model.get("name", "")),
+			("slug", slug),
+			("type", model.get("type", "?")),
+			("arch", arch_of(model)),
+			("built", built_of(model, built)),
+			("maxContext", str(model.get("maxContext", ""))),
+			("input", ",".join(model.get("input") or [])),
+			("maxGpus", str(model.get("maxGpus", ""))),
+			("expertsInRam", "yes" if model.get("expertsInRam") else "no"),
+			("pack", model.get("pack") or ""),
+			("packs", str(len(model.get("packs") or []))),
+			("kv", kv),
+			("context", str(rec.get("context", ""))),
+			("successor", model.get("successor") or ""),
+			("guide", model.get("guide") or ""),
+		]
+		for key, value in lines:
+			print("%s=%s" % (key, value))
+		return 0
+
+	if command == "packs":
+		packs = model.get("packs") or []
+		if not packs:
+			die("%s has no published pack (convert from GGUF: the upstream "
+			    "guide %s)" % (model["id"], model.get("guide", "?")))
+		for name in packs:
+			print(name)
+		return 0
+
+	if command == "arch":
+		print(arch_of(model))
+		return 0
+
+	if command == "slug":
+		print(slug)
+		return 0
+
+	if command == "repo":
+		print(model.get("pack") or "")
+		return 0
+
+	if command == "id":
+		print(model["id"])
+		return 0
+
+	die("usage: basalt-catalog models [filter]|show <id>|packs <id>"
+	    "|arch <id>|slug <id>|repo <id>|id <slug>")
+
+
+if __name__ == "__main__":
+	sys.exit(main(sys.argv[1:]))

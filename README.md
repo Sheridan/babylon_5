@@ -22,6 +22,7 @@ sync-uri = https://github.com/Sheridan/babylon_5
 
 | Пакет | Описание | Репозиторий |
 |---|---|---|
+| app-ai/basalt | локальный движок инференса LLM под NVIDIA Blackwell: C++-движок с скомпилированными архитектурами моделей, API-сервер, совместимый с OpenAI/Anthropic | [jesdga95/basalt](https://github.com/jesdga95/basalt) |
 | app-ai/maya | запуск крупных открытых MoE-моделей на локальных GPU: C++-движки, веб-дашборд, API, совместимые с OpenAI/Anthropic | [mw00/project-maya](https://github.com/mw00/project-maya) |
 | app-ai/opencode-bin | открытый AI coding-агент (готовый бинарник) | [anomalyco/opencode](https://github.com/anomalyco/opencode) |
 | app-ai/openspec-bin | CLI spec-driven-разработки (SDD) для AI coding-ассистентов (готовый бинарник) | [Fission-AI/OpenSpec](https://github.com/Fission-AI/OpenSpec) |

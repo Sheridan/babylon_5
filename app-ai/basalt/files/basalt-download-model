@@ -1,0 +1,281 @@
+#!/bin/bash
+# Install a catalog model as a basalt@<id> service instance: download the pack
+# from Hugging Face into the instance directory, write the run config the unit
+# starts from and prepare the env file the unit reads.
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+usage: basalt-download-model [-y|--yes] <id> [--pack FILE]
+
+Installs a catalog model as a service instance (downloads are tens of GB;
+basalt-list-available shows what exists and what this build compiled in):
+
+    /var/lib/basalt/<slug>/<pack>.basalt
+                                the model pack (the instance state)
+    /var/lib/basalt/<slug>/basalt-<slug>.json
+                                the run config the unit starts from: the pack
+                                path, the alias and the serving defaults the
+                                catalog recommends (kv, context)
+    /etc/basalt/<slug>/daemon.conf
+                                address/port/API key of this instance
+                                (default BASALT_PORT=8080; a second instance
+                                needs another port - one port, one running
+                                instance)
+
+<id> is a catalog model id ("Qwen4-35B-A3B") or its slug ("qwen4-35b-a3b").
+--pack picks one of the published pack files when a model has several
+(basalt-models-inspect <id> lists them); a model with a single pack needs no
+--pack.
+
+A model whose architecture this build left out (BUILT no) is refused BEFORE
+anything is downloaded - the engine could not load its pack either; the
+message names the USE flag to rebuild with.
+
+Re-running the command for a half-downloaded pack RESUMES the interrupted
+download (curl continues where it stopped); an installed instance is refused
+- remove it with basalt-rm-model first if you mean to reinstall.
+
+Gated repositories need an accepted license upstream and a token: export
+HF_TOKEN (or HUGGING_FACE_HUB_TOKEN) in the caller's environment, or put it
+in /etc/basalt/<slug>/daemon.conf before the download and keep that file
+0640 root:basalt.
+
+-y, --yes   no confirmation prompt (for scripting)
+
+Runs as root: the instance lives below /var/lib/basalt and everything created
+belongs to the service user basalt.
+EOF
+}
+
+yes=0
+target=""
+pack_wanted=""
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		-y | --yes) yes=1 ;;
+		--pack)
+			[[ $# -ge 2 ]] || {
+				echo "basalt-download-model: --pack needs a file name" >&2
+				exit 2
+			}
+			pack_wanted="$2"
+			shift
+			;;
+		-h | --help)
+			usage
+			exit 0
+			;;
+		-*)
+			echo "basalt-download-model: unknown option: $1 (see --help)" >&2
+			exit 2
+			;;
+		*)
+			[[ -z ${target} ]] || {
+				echo "basalt-download-model: one model at a time" >&2
+				exit 2
+			}
+			target="$1"
+			;;
+	esac
+	shift
+done
+[[ -n ${target} ]] || {
+	usage >&2
+	exit 2
+}
+
+catalog="${BASEALT_CATALOG:-/usr/lib/basalt/basalt-catalog}"
+lib="${BASEALT_LIB:-/var/lib/basalt}"
+etc="${BASEALT_ETC:-/etc/basalt}"
+service_user="${BASEALT_SERVICE_USER:-basalt}"
+
+[[ -x ${catalog} ]] || {
+	echo "basalt-download-model: ${catalog} is missing - app-ai/basalt does not seem to be installed" >&2
+	exit 1
+}
+[[ -d ${lib} ]] || {
+	echo "basalt-download-model: ${lib} is missing - app-ai/basalt does not seem to be installed" >&2
+	exit 1
+}
+
+# The catalog is the only thing that knows what exists, what this build
+# compiled and what the recommended serving defaults are; refuse a bad id, an
+# unbuilt architecture and a bad pack BEFORE creating any directory.
+record="$("${catalog}" show "${target}")" || exit $?
+field() { sed -n "s/^$1=//p" <<<"${record}"; }
+id="$(field id)"
+slug="$(field slug)"
+arch="$(field arch)"
+built="$(field built)"
+repo="$(field pack)"
+kv="$(field kv)"
+context="$(field context)"
+
+if [[ -z ${repo} ]]; then
+	echo "basalt-download-model: '${id}' has no published pack" >&2
+	echo "  (the catalog carries none; converting from GGUF: the upstream guide" >&2
+	echo "  $(field guide))" >&2
+	exit 2
+fi
+
+if [[ ${built} == no ]]; then
+	echo "basalt-download-model: '${id}' is not compiled into this build" >&2
+	echo "  (architecture ${arch} is not in the engine; downloading its pack" >&2
+	echo "  would be refused by the engine at load time too)" >&2
+	echo "  rebuild with the USE flag: app-ai/basalt ${arch} (package.use)" >&2
+	exit 1
+fi
+[[ ${built} == yes ]] || echo "basalt-download-model: warning: cannot tell whether ${arch} is compiled in (no built marker entry); continuing" >&2
+
+# the pack to fetch: the asked one, or the single published one
+packs="$( "${catalog}" packs "${id}" )" || exit $?
+if [[ -n ${pack_wanted} ]]; then
+	grep -qxF "${pack_wanted}" <<<"${packs}" || {
+		echo "basalt-download-model: '${pack_wanted}' is not a published pack of ${id}" >&2
+		echo "  published: $(tr '\n' ' ' <<<"${packs}")" >&2
+		exit 2
+	}
+	pack="${pack_wanted}"
+else
+	pack_count="$(wc -l <<<"${packs}")"
+	[[ ${pack_count} -eq 1 ]] || {
+		echo "basalt-download-model: '${id}' has ${pack_count} published packs; pick one with --pack:" >&2
+		sed 's/^/  /' <<<"${packs}" >&2
+		exit 2
+	}
+	pack="${packs}"
+fi
+
+dir="${lib}/${slug}"
+cfg="${dir}/basalt-${slug}.json"
+
+if [[ -f ${cfg} ]]; then
+	echo "basalt-download-model: instance '${slug}' is already installed (${cfg})" >&2
+	echo "  remove it first with basalt-rm-model ${id} if you mean to reinstall" >&2
+	exit 1
+fi
+
+if [[ ${EUID} -ne 0 ]]; then
+	echo "basalt-download-model: must run as root (writes ${lib} and ${etc})" >&2
+	exit 1
+fi
+
+resume=0
+if [[ -e ${dir} ]]; then
+	resume=1
+fi
+
+if [[ ${resume} == 1 ]]; then
+	echo "resuming the interrupted download of ${id} into ${dir}"
+elif [[ ${yes} != 1 ]]; then
+	echo "model:   ${id} (${arch}, ${built/yes/compiled in})"
+	echo "pack:    ${pack}"
+	echo "repo:    ${repo}"
+	echo "into:    ${dir}"
+	read -rp "Download? [y/N] " reply
+	[[ ${reply,,} == y* ]] || exit 1
+fi
+
+# The env file may already carry a token the operator set for a gated repo;
+# the file wins over the caller's environment (the strata/maya priority: the
+# operator's persisted choice is the deliberate one), sudo would strip the
+# caller's env anyway.
+token=""
+if [[ -f ${etc}/${slug}/daemon.conf ]]; then
+	token="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}HF_TOKEN=//p' "${etc}/${slug}/daemon.conf" | tail -n 1 | tr -d '"')"
+fi
+[[ -n ${token} ]] || token="${HF_TOKEN:-${HUGGING_FACE_HUB_TOKEN:-}}"
+auth_args=()
+if [[ -n ${token} ]]; then
+	auth_args=( -H "Authorization: Bearer ${token}" )
+fi
+
+# the instance directory is born owned by the service user, like strata's and
+# maya's: everything the download produces belongs to it afterwards
+install -d -m 0750 -o "${service_user}" -g "${service_user}" "${dir}"
+
+part="${dir}/${pack}.part"
+url="${repo}/resolve/main/${pack}"
+if [[ -f ${dir}/${pack} ]]; then
+	# a previous run finished the pack but died before the config: the re-run
+	# completes the instance instead of downloading the pack a second time
+	echo "pack ${pack} is already present; completing the instance"
+else
+	echo "downloading ${pack} from Hugging Face (resuming: $([[ -e ${part} ]] && echo yes || echo no))"
+	if ! curl --fail --location --continue-at - "${auth_args[@]+"${auth_args[@]}"}" --output "${part}" "${url}"; then
+		echo "basalt-download-model: the download failed; see curl's output above" >&2
+		echo "  re-running this script resumes the interrupted download" >&2
+		exit 1
+	fi
+	mv -- "${part}" "${dir}/${pack}"
+fi
+
+# The run config the unit starts from: format v2, one model, the catalog's
+# recommended serving defaults. The port stays out of it - the unit passes
+# --host/--port from the instance's daemon.conf, and a manual `basalt serve
+# --config` falls back to the server's own default (8080).
+if ! python3 - "${dir}" "${slug}" "${pack}" "${kv}" "${context}" <<'PYEOF'
+import json
+import sys
+
+directory, slug, pack, kv, context = sys.argv[1:6]
+entry = {"model": "%s/%s" % (directory, pack), "alias": slug}
+if kv:
+	entry["kv"] = kv
+if context:
+	entry["max-context"] = int(context)
+config = {"version": 2, "models": [entry]}
+path = "%s/basalt-%s.json" % (directory, slug)
+with open(path, "w", encoding="utf-8") as handle:
+	json.dump(config, handle, indent=1)
+	handle.write("\n")
+print("config: %s" % path)
+PYEOF
+then
+	echo "basalt-download-model: could not write the run config; see the error above" >&2
+	echo "  the pack stays in ${dir}; re-running this script completes the instance" >&2
+	exit 1
+fi
+
+# everything the download produced belongs to the service user
+chown -R "${service_user}:${service_user}" "${dir}"
+chmod 0640 "${dir}/${pack}" "${cfg}"
+
+# The env file the unit reads (EnvironmentFile=/etc/basalt/%i/daemon.conf);
+# never overwrite an edited copy. A key is generated on the first creation:
+# a server reachable beyond localhost without a key is how laptops get mined.
+conf_dir="${etc}/${slug}"
+if [[ -e ${conf_dir}/daemon.conf ]]; then
+	echo "keeping the existing ${conf_dir}/daemon.conf"
+else
+	install -d -m 0755 "${conf_dir}"
+	umask 137
+	{
+		echo "# Basalt instance ${slug} (${id}) - read by basalt@.service (EnvironmentFile)."
+		echo "# The host keeps one canonical port (8080), and one port is held"
+		echo "# by at most one running instance: give a second instance another"
+		echo "# BASALT_PORT here before starting it."
+		echo "BASALT_HOST=127.0.0.1"
+		echo "BASALT_PORT=8080"
+		echo "BASALT_API_KEY=$(openssl rand -hex 16)"
+		echo "# Set BASALT_HOST=0.0.0.0 only with the key above kept secret; keep"
+		echo "# this file 0640 root:${service_user}."
+		echo "#HF_TOKEN="
+	} >"${conf_dir}/daemon.conf"
+	chmod 0640 "${conf_dir}/daemon.conf"
+	chgrp "${service_user}" "${conf_dir}/daemon.conf"
+fi
+
+cat <<EOF
+
+Installed: ${id} as instance '${slug}'
+   pack:    ${dir}/${pack}
+   config:  ${cfg}
+   env file: ${conf_dir}/daemon.conf  (host/port/key; edit before starting,
+             0640 root:${service_user} set on a fresh copy)
+   start:   systemctl start basalt@${slug}
+   logs:    journalctl -u basalt@${slug}
+One port serves one instance: if another instance already holds 8080, give
+this one a different BASALT_PORT in the env file first.
+EOF

@@ -19,3 +19,11 @@ sys-kernel/gpu-unlock firmware
 # `app-admin/observer -systemd` to install without the unit (the journald
 # input then reports the missing bindings at runtime, the rest works).
 app-admin/observer systemd
+
+# Basalt compiles the model architectures it serves into the engine, and the
+# full set is the documented default (upstream builds every model too), so
+# all eleven are on by default for every user of this overlay.  A host that
+# serves one family masks the rest to cut the build - DeepSeek is the
+# heaviest: `app-ai/basalt -deepseek41 -gemma4 ...`.  At least one model
+# flag must stay on; an all-off set is rejected by the ebuild.
+app-ai/basalt qwen4exp deepseek41 qwen35 qwen35moe hy4flash inkling2 ernie55 gemma4 glm5next mistral5 museglimmer
