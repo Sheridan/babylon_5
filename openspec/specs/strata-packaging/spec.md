@@ -7,11 +7,11 @@
 ## Requirements
 
 ### Requirement: Пакет доступен из оверлея
-Оверлей `babylon_5` SHALL предоставлять базовый пакет `app-ai/strata` версии 0.2.37 (исходный тег `v0.2.37`) с корректным Manifest, лицензией MIT и KEYWORDS `~amd64`, собираемый из исходников GitHub без бинарных поставок. Базовый пакет MUST NOT содержать C++-компонентов движка: движки устанавливаются отдельными пакетами `app-ai/strata-engine` и `app-ai/strata-engine-q4-lite` (требования к ним — в `strata-engine-packaging`).
+Оверлей `babylon_5` SHALL предоставлять базовый пакет `app-ai/strata` версии 0.2.41 (исходный тег `v0.2.41`) с корректным Manifest, лицензией MIT и KEYWORDS `~amd64`, собираемый из исходников GitHub без бинарных поставок. Базовый пакет MUST NOT содержать C++-компонентов движка: движки устанавливаются отдельными пакетами `app-ai/strata-engine` и `app-ai/strata-engine-q4-lite` (требования к ним — в `strata-engine-packaging`).
 
 #### Scenario: Установка из оверлея
 - **WHEN** пользователь с подключённым оверлеем `babylon_5` выполняет `emerge app-ai/strata`
-- **THEN** Portage находит базовый пакет `app-ai/strata-0.2.37`, скачивает исходный архив по SRC_URI и установка завершается без ошибок; в содержимом пакета нет каталогов компонентов движка — они приходят пакетами движков по USE-флагам
+- **THEN** Portage находит базовый пакет `app-ai/strata-0.2.41`, скачивает исходный архив по SRC_URI и установка завершается без ошибок; в содержимом пакета нет каталогов компонентов движка — они приходят пакетами движков по USE-флагам
 
 ### Requirement: CLI и сервер работают на системном Python без исходного дерева
 Команда `strata` SHALL запускаться на системном Python 3.10+, все runtime-Python-зависимости (numpy, jinja2, regex, pyyaml, tqdm, requests, pillow, psutil) SHALL быть объявлены как зависимости ebuild; пакет не должен полагаться на pip, venv или наличие checkout Strata.
@@ -209,8 +209,8 @@ README пакета MUST NOT противоречить комплекту: оп
 - **THEN** Portage отклоняет одновременную установку через взаимный блок (при переключении — сам выгружает старый движок); в системе в любой момент установлен не более одного пакета движка
 
 #### Scenario: Lockstep при bump'е
-- **WHEN** пользователь выполняет `emerge =app-ai/strata-0.2.37`
-- **THEN** Portage требует пакеты движков PV 0.2.37 (пины в RDEPEND); смешение base-0.2.37 с движком другой версии разрешению не проходит
+- **WHEN** пользователь выполняет `emerge =app-ai/strata-0.2.41`
+- **THEN** Portage требует пакеты движков PV 0.2.41 (пины в RDEPEND); смешение base-0.2.41 с движком другой версии разрешению не проходит
 
 #### Scenario: Устаревшие флаги
 - **WHEN** в `package.use` существует запись `app-ai/strata cuda` (или `hip`/`vision`) после обновления
@@ -221,11 +221,11 @@ README пакета MUST NOT противоречить комплекту: оп
 
 #### Scenario: Два ebuild после bump'а
 - **WHEN** в оверлей выпущена новая версия семейства strata
-- **THEN** каталог `app-ai/strata/` содержит ebuild новой версии и ebuild предыдущих версий (после bump'а 0.2.37: `strata-0.2.32.ebuild`, `strata-0.2.35.ebuild` и `strata-0.2.37.ebuild`; monolith-0.2.32 хранится как граница отката перехода monolith→split), а `Manifest` — записи всех этих ebuild и всех distfile; у пакетов `app-ai/strata-engine` и `app-ai/strata-engine-q4-lite` рядом с текущим хранится ebuild предыдущей версии (после 0.2.37: 0.2.35)
+- **THEN** каталог `app-ai/strata/` содержит ebuild новой версии и ebuild предыдущих версий (после bump'а 0.2.41: `strata-0.2.32.ebuild`, `strata-0.2.35.ebuild`, `strata-0.2.37.ebuild` и `strata-0.2.41.ebuild`; monolith-0.2.32 хранится как граница отката перехода monolith→split), а `Manifest` — записи всех этих ebuild и всех distfile; у пакетов `app-ai/strata-engine` и `app-ai/strata-engine-q4-lite` рядом с текущим хранится ebuild предыдущей версии (после 0.2.41: 0.2.35 и 0.2.37)
 
 #### Scenario: Версионно-зависимые файлы
 - **WHEN** сравнить содержимое `files/0.2.35/` и flat-`files/`
-- **THEN** версионно-зависимый `strata.template.service` (с `[Install]`) лежит в `files/0.2.35/`, и эбилды 0.2.35 и 0.2.37 ссылаются на него (юнит не менялся с 0.2.35; новый версионный каталог не заведён — flat-набор `files/` уже занимает лимит pkgcheck TotalSizeViolation); `README.gentoo` и multi-root `strata-engine-register` ставятся heredoc'ами из эбилдов (pkgcheck TotalSizeViolation: flat-набор 0.2.32 уже занимает лимит `files/`); ссылки эбилда 0.2.32 ведут в flat-`files/`, который остался его исходным набором
+- **THEN** версионно-зависимый `strata.template.service` (с `[Install]`) лежит в `files/0.2.35/`, и эбилды 0.2.35, 0.2.37 и 0.2.41 ссылаются на него (юнит не менялся с 0.2.35; новый версионный каталог не заведён — flat-набор `files/` уже занимает лимит pkgcheck TotalSizeViolation); `README.gentoo` и multi-root `strata-engine-register` ставятся heredoc'ами из эбилдов (pkgcheck TotalSizeViolation: flat-набор 0.2.32 уже занимает лимит `files/`); ссылки эбилда 0.2.32 ведут в flat-`files/`, который остался его исходным набором; у пакетов движков патчи 0.2.37 лежат в `files/0.2.37/` и остаются для эбилдов 0.2.37, а эбилд 0.2.41 патчей не требует — оба бага апстрим исправил (guard `<immintrin.h>` в `ngram.cpp` — #10712; канонический probe `attn_chunk_kernel_pre75<1, 8, false, false, 16>`), версионный каталог `files/0.2.41/` не создаётся
 
 #### Scenario: Откат на monolith
 - **WHEN** после unmerge пакетов движков выполнен `emerge =app-ai/strata-0.2.32`
