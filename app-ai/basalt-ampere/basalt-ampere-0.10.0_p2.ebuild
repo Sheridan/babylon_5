@@ -221,7 +221,7 @@ src_install() {
 	insinto /opt/basalt-ampere
 	doins pyproject.toml uv.lock LICENSE THIRD_PARTY_LICENSES README.md
 
-	# The interpreter `basalt serve` and `basalt doctor` default to:
+	# The interpreter `basalt-ampere serve` and `basalt-ampere doctor` default to:
 	# <root>/.venv/bin/python when it is executable (src/platform/system.cpp).
 	# A symlink to the ebuild's python - no pyvenv.cfg beside it, so it is
 	# not a venv and sys.prefix resolves to the system tree holding the
@@ -285,12 +285,12 @@ EOF
 
 pkg_postinst() {
 	elog "Serving this host is three explicit steps (exposure, resource use):"
-	elog "  1. basalt-ampere-list-available [filter]        - what exists,"
-	elog "                                             what this build compiled in (BUILT)"
-	elog "  2. basalt-ampere-download-model <id> [--pack F] - the pack from Hugging Face"
-	elog "                                             (tens of GB, resumable)"
-	elog "  3. systemctl enable --now basalt-ampere@<slug>  - logs: journalctl -u"
-	elog "                                             basalt-ampere@<slug>"
+	elog "  1. basalt-ampere-list-available [filter]         - what exists, what"
+	elog "       this build compiled in (BUILT)"
+	elog "  2. basalt-ampere-download-model <id> [--pack F]  - the pack from"
+	elog "       Hugging Face (tens of GB, resumable)"
+	elog "  3. systemctl enable --now basalt-ampere@<slug>   - logs:"
+	elog "       journalctl -u basalt-ampere@<slug>"
 	elog "One port is held by one running instance; the model packs are large"
 	elog "and are not shipped with the package. app-ai/basalt (the Blackwell"
 	elog "build) keeps its own tree, instances and service - the two coexist."

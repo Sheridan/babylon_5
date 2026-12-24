@@ -136,7 +136,7 @@ fi
 # caller's env anyway. Read before the pack listing below: a gated
 # repository needs the token for the hub API as well.
 token=""
-if [[ -f ${etc}/${slug}/daemon.conf ]]; then
+if [[ -r ${etc}/${slug}/daemon.conf ]]; then
 	token="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}HF_TOKEN=//p' "${etc}/${slug}/daemon.conf" | tail -n 1 | tr -d '"')"
 fi
 [[ -n ${token} ]] || token="${HF_TOKEN:-${HUGGING_FACE_HUB_TOKEN:-}}"
@@ -158,7 +158,7 @@ try:
 	entries = json.load(sys.stdin)
 except ValueError:
 	sys.exit(1)
-files = [(e.get("size", 0), e["path"]) for e in entries
+files = [(e.get("size") or 0, e["path"]) for e in entries
 	 if e.get("type") == "file" and e.get("path", "").endswith(".basalt")]
 for _size, path in sorted(files):
 	print(path)
@@ -187,9 +187,10 @@ if [[ -n ${pack_wanted} ]]; then
 	# the operator read it off the repository or the fork's model docs
 	pack="${pack_wanted}"
 elif [[ -z ${packs} ]]; then
-	echo "basalt-ampere-download-model: cannot list the packs of '${id}'" >&2
-	echo "  (the catalog carries no names and the hub listing of ${repo}" >&2
-	echo "  failed); name the pack explicitly with --pack FILE" >&2
+	echo "basalt-ampere-download-model: cannot determine the packs of '${id}'" >&2
+	echo "  (the catalog carries no names, and the hub listing of ${repo}" >&2
+	echo "  returned no *.basalt file or failed); name the pack explicitly" >&2
+	echo "  with --pack FILE if you know it" >&2
 	exit 1
 else
 	pack_count="$(wc -l <<<"${packs}")"

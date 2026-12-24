@@ -35,7 +35,7 @@ Layout
 * /opt/basalt-ampere/tools/ - tokenizer.py, model_file.py (the .basalt
   reader) and the v1-to-v2 config migration
 * /opt/basalt-ampere/.venv/bin/python - a symlink to the ebuild's python:
-  the interpreter `basalt serve` and `basalt doctor` default to. No
+  the interpreter `basalt-ampere serve` and `basalt-ampere doctor` default to. No
   pyvenv.cfg beside it, so it is not a venv - the server runs on the system
   python with the portage-installed dev-python dependencies (numpy, jinja2,
   markupsafe, regex, pyyaml, tqdm, pillow, pypdf, psutil). pip/uv are never

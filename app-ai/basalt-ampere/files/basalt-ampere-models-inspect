@@ -64,7 +64,7 @@ slug="$(sed -n 's/^slug=//p' <<<"${record}")"
 sed 's/^/catalog./' <<<"${record}"
 # the published pack names --pack takes (the catalog's packs command; a
 # model without a published pack answers with its guide - no packfile lines
-# then, and catalog.packs=0 above says so)
+# then, and catalog.packs=- above says so)
 while IFS= read -r packfile; do
 	[[ -n ${packfile} ]] || continue
 	echo "catalog.packfile=${packfile}"
