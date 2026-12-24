@@ -108,7 +108,7 @@ tar -tzf /tmp/opencode/strata-0.2.37.tar.gz | grep -E "terminal/setup.py|engine/
 1. **Дословная копия** ebuild'ов из bundled-каталога репозитория (`deployment/gentoo/…`), без переписывания под конвенции оверлея.
 2. Адаптация — **только пины** зависимостей под импортируемые версии; пин апстрима не ослаблять (апстрим поднял `>=dev-python/mcp-2.4` → импортируем `mcp-2.4.0`, а не ослабляем пин в оверлее).
 3. Пакеты, присутствующие в `::gentoo` в версии, удовлетворяющей пину, **не дублировать** в оверлей (рецепт 3); факт дублирования — в отчёт.
-4. Перегенерировать Manifest каждого импортированного пакета (рецепт 6.1).
+4. Перегенерировать Manifest каждого импортированного пакета (digest — `../../build-package/references/recipes.md` §1).
 5. Конфликт bundled-эбилда с инвариантами оверлея/спека — вопрос на чекпоинте (SKILL.md п. 6), решение в design.md change'а.
 
 ```bash
@@ -130,50 +130,12 @@ curl -s "https://raw.githubusercontent.com/Sheridan/mcp-gentoo/master/deployment
 
 ## 6. Проверка валидности (без установки)
 
-### 6.1 Digest Manifest'ов
+Единый источник процедуры и фактов машины — скилл `build-package`: рецепты **по пути** `../../build-package/references/recipes.md` (digest Manifest'ов, pkgcheck, сборка `emerge --buildpkgonly` + инспекция binpkg; команды и факты машины здесь не дублируются), порядок и гейты (тяжёлые сборки — явное разрешение; отсутствие BDEPEND — fallback с пометкой в отчёт) — `../../build-package/SKILL.md`.
 
-```bash
-# Из корня оверлея; rc 0, Manifest перегенерирован (записи старых ebuild'ов сохраняются)
-ebuild dev-python/mcp-types/mcp-types-2.3.0.ebuild manifest
+### Чего скилл не делает никогда
 
-# Новый distfile (fetch пишет в DISTDIR portage:portage) — под sudo:
-sudo ebuild app-ai/strata/strata-0.2.38.ebuild clean manifest
-# после прогона владельцы в DISTDIR выставляет portage сам (root-файлов не остаётся)
-```
-
-Проверка идемпотентности на нетронутом ebuild: `git status --porcelain <pkg>/` после `manifest` — пусто, если ebuild и distfile не менялись.
-
-### 6.2 pkgcheck
-
-```bash
-# sudo обязателен: root-owned /etc/portage/repos.conf/aimerge-test*.conf (mode 600)
-sudo pkgcheck scan app-ai/strata
-sudo pkgcheck scan dev-python/mcp dev-python/mcp-types
-
-# By-design findings семейства strata — НЕ «чинить» (спека strata-packaging):
-#   RedundantVersion   — предыдущие ebuild'ы хранятся рядом («Оверлей хранит ebuild предыдущей версии»)
-#   RequiredUseDefaults — дефолты USE оверлей не выставляет (^^ ( main-engine q4lite ), выбор за хостом)
-# Preexisting (например PythonCompatUpdate python3_15 у движков) — в отчёт как есть.
-```
-
-### 6.3 Sandbox-сборка (без emerge/merge)
-
-```bash
-# Фазы clean unpack install; IMAGE команда сама размещает под portage tmpdir
-# (на этой машине /storage/hdd/tmp/portage/<cat>/<PF>/image), система не затрагивается
-sudo ebuild dev-python/mcp-types/mcp-types-2.3.0.ebuild clean unpack install
-# пример на 24.12.2026: rc 0, "Completed installing dev-python/mcp-types-2.3.0 into
-#   /storage/hdd/tmp/portage/dev-python/mcp-types-2.3.0/image",installed tree 3640 KiB
-
-# Для бинарных пакетов (opencode-bin, openspec-bin) — тот же формат (практика bump'ов 12.2026):
-sudo ebuild app-ai/openspec-bin/openspec-bin-2.4.2.ebuild clean unpack install
-```
-
-Тяжёлые C++-сборки (`app-ai/strata-engine*`, CUDA/HIP) — **отдельная задача с вопросом-разрешением перед запуском** (SKILL.md, «Проверка валидности»): дольше и специфична для USE/GPU машины.
-
-### 6.4 Чего скилл не делает никогда
-
-- `emerge`/`merge` — установка только вручную пользователем (follow-up в отчёте);
+- merge (установка на хост) — установка только вручную пользователем (follow-up в отчёте); `emerge --buildpkgonly` (сборка без merge, binpkg в PKGDIR) разрешён как проверка валидности — доктрина no-merge, `context` в `openspec/config.yaml`;
+- установку зависимостей на хост по собственной инициативе — решение за пользователем (follow-up в отчёте);
 - правка ebuild'ов/Manifest'ов до подтверждения чекпоинта;
 - удаление предыдущих ebuild'ов (требование «Оверлей хранит ebuild предыдущей версии»).
 
@@ -182,7 +144,8 @@ sudo ebuild app-ai/openspec-bin/openspec-bin-2.4.2.ebuild clean unpack install
 ```bash
 openspec new change bump-strata-ebuild-0-2-38   # имя: bump-<pkg>-<version> / import-<pkg>, версия через дефисы
 # артефакты: proposal.md (пересказ changelog + находки по зависимостям),
-#   дельта спек (требования с закреплённой версией → целевая), tasks.md (проверки валидности — рецепты 6.1–6.3)
+#   дельта спек (требования с закреплённой версией → целевая), tasks.md (проверки валидности —
+#     рецепты build-package по пути: ../../build-package/references/recipes.md)
 openspec validate bump-strata-ebuild-0-2-38 --strict
 openspec instructions apply --change bump-strata-ebuild-0-2-38 --json   # прогресс и tasks для реализации
 ```
