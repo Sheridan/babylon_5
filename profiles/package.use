@@ -12,3 +12,10 @@ app-ai/strata monitor
 # `sys-kernel/gpu-unlock -firmware` to build the module alone (no
 # NVIDIA distfiles are downloaded, ~370 MB less to fetch).
 sys-kernel/gpu-unlock firmware
+
+# Observer's service form is the primary deployment, so the systemd unit and
+# the journal bindings (dev-python/python-systemd) it needs are installed by
+# default for every user of this overlay.  Mask it with
+# `app-admin/observer -systemd` to install without the unit (the journald
+# input then reports the missing bindings at runtime, the rest works).
+app-admin/observer systemd
