@@ -27,3 +27,10 @@ app-admin/observer systemd
 # heaviest: `app-ai/basalt -deepseek41 -gemma4 ...`.  At least one model
 # flag must stay on; an all-off set is rejected by the ebuild.
 app-ai/basalt qwen4exp deepseek41 qwen35 qwen35moe hy4flash inkling2 ernie55 gemma4 glm5next mistral5 museglimmer
+
+# The same model set for the Ampere fork (app-ai/basalt-ampere builds for
+# sm_86 only, no peer flags): the fork's releases compile every model too,
+# so all eleven are on by default here as well.  Trim with
+# `app-ai/basalt-ampere -deepseek41 ...`; an all-off set is rejected by the
+# ebuild.
+app-ai/basalt-ampere qwen4exp deepseek41 qwen35 qwen35moe hy4flash inkling2 ernie55 gemma4 glm5next mistral5 museglimmer

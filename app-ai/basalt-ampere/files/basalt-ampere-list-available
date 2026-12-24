@@ -1,0 +1,90 @@
+#!/bin/bash
+# List the catalog models a host can download as basalt-ampere@<id> instances, marking
+# what this build compiled in and what is already installed. The catalog
+# itself is read by basalt-catalog from the installed tree.
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+usage: basalt-ampere-list-available [filter]
+
+Lists the models of the installed Basalt catalog (docs/models/models.json of
+/opt/basalt-ampere), so the list matches this machine exactly:
+
+    ID        the catalog model id, what basalt-ampere-download-model takes
+    SLUG      the instance id (basalt-ampere@<slug>) the model downloads as
+    TYPE      moe or dense
+    BUILT     yes = this build compiled the model's architecture in (the USE
+              flags of app-ai/basalt-ampere); no = a download would be refused, the
+              engine could not load the pack either; ? = unknown
+    PACKS     published pack files on Hugging Face (one per quantization);
+              "-" when the fork's catalog (upstream base 0.10.0) carries no
+              names - basalt-ampere-download-model lists the repository
+              through the hub API at run time
+    NOTE      "superseded by <id>" - prefer the newer model when it runs;
+              "no published pack" - the model exists, its packs are not
+              published (convert from GGUF: the upstream guide)
+    INSTALLED yes = the instance is ready to start; partial = an interrupted
+              download, re-run basalt-ampere-download-model to resume
+
+The filter is a case-insensitive substring of the id, name or slug.
+
+Next steps for one line:
+
+    basalt-ampere-models-inspect <id>            what one model costs and holds
+    basalt-ampere-download-model <id> [--pack FILE]
+    systemctl start basalt-ampere@<slug>
+
+Reads only the installed package, the catalog and Basalt's state directory -
+any user can run it, no root needed. The instance folders are 0750
+(basalt:basalt): the INSTALLED column tells yes/partial only to root and the
+basalt group, "?" to anyone else.
+EOF
+}
+
+case "${1:-}" in
+	-h | --help)
+		usage
+		exit 0
+		;;
+esac
+[[ $# -le 1 ]] || {
+	echo "basalt-ampere-list-available: expected at most one filter (see --help)" >&2
+	exit 2
+}
+filter="${1:-}"
+
+catalog="${BASEALT_CATALOG:-/usr/lib/basalt-ampere/basalt-catalog}"
+lib="${BASEALT_LIB:-/var/lib/basalt-ampere}"
+
+[[ -x ${catalog} ]] || {
+	echo "basalt-ampere-list-available: ${catalog} is missing - app-ai/basalt-ampere does not seem to be installed" >&2
+	exit 1
+}
+
+# the catalog answers a filter that matches nothing with a non-zero status;
+# that is the script's answer too, with a message of its own (the catalog's
+# stderr is silenced so the line is printed once)
+rows="$("${catalog}" models "${filter}" 2>/dev/null)" || {
+	echo "basalt-ampere-list-available: no catalog model matches '${filter}'" >&2
+	exit 1
+}
+
+printf '%-22s %-22s %-6s %-6s %-6s %-24s %s\n' \
+	ID SLUG TYPE BUILT PACKS NOTE INSTALLED
+while IFS=$'\t' read -r id slug type built packs note; do
+	[[ -n ${id} ]] || continue
+	installed="-"
+	if [[ -d ${lib}/${slug} ]]; then
+		if [[ ! -r ${lib}/${slug} ]]; then
+			# 0750 basalt:basalt - outside root/group the state is unknown
+			installed="?"
+		elif [[ -f ${lib}/${slug}/basalt-${slug}.json ]]; then
+			installed="yes"
+		else
+			installed="partial"
+		fi
+	fi
+	printf '%-22s %-22s %-6s %-6s %-6s %-24s %s\n' \
+		"${id}" "${slug}" "${type}" "${built}" "${packs}" "${note}" "${installed}"
+done <<<"${rows}"

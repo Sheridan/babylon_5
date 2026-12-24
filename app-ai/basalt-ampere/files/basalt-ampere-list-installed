@@ -1,0 +1,107 @@
+#!/bin/bash
+# List the Basalt model instances on this host: what is downloaded, what it
+# costs, where its server listens and whether its unit runs.
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+usage: basalt-ampere-list-installed
+
+Lists the instances below /var/lib/basalt-ampere (created by basalt-ampere-download-model):
+
+    SLUG      the instance id (basalt-ampere@<slug>)
+    MODEL     the catalog model it holds (the run config's models[].model
+              names the pack file)
+    SIZE      the pack file's size on disk
+    STATE     ready = the run config is in place; partial = an interrupted
+              download, re-run basalt-ampere-download-model to resume
+    HOST:PORT from the instance's /etc/basalt-ampere/<slug>/daemon.conf
+    UNIT      the systemd state of basalt-ampere@<slug>
+
+One port serves one instance: the default port 8080 is held by at most one
+running instance - give another one its BASALT_PORT in its daemon.conf.
+
+Reads only Basalt's state directory - any user can run it, no root needed.
+The instance folders are 0750 (basalt:basalt) and the env files 0640
+(root:basalt): outside root or the basalt group a row shows the slug and the
+unit state only, the rest stays "-"/"?".
+EOF
+}
+
+case "${1:-}" in
+	-h | --help)
+		usage
+		exit 0
+		;;
+esac
+[[ $# -eq 0 ]] || {
+	echo "basalt-ampere-list-installed: no arguments expected (see --help)" >&2
+	exit 2
+}
+
+lib="${BASEALT_LIB:-/var/lib/basalt-ampere}"
+etc="${BASEALT_ETC:-/etc/basalt-ampere}"
+
+[[ -d ${lib} ]] || {
+	echo "no Basalt instances: ${lib} does not exist"
+	echo "  what a host can download: basalt-ampere-list-available"
+	exit 0
+}
+
+found=0
+printf '%-22s %-22s %-8s %-8s %-17s %s\n' SLUG MODEL SIZE STATE HOST:PORT UNIT
+for dir in "${lib}"/*/; do
+	[[ -d ${dir} ]] || continue
+	slug="$(basename "${dir}")"
+	found=1
+
+	# the unit state is visible to every user; the instance folder is 0750
+	# basalt:basalt, so its internals (and the 0640 env file) stay hidden
+	# outside root and the group - "?" / "-" instead of a crash under
+	# pipefail (the strata arrangement: the tools are admin tools, but they
+	# degrade instead of dying)
+	unit="-"
+	if command -v systemctl >/dev/null 2>&1; then
+		unit="$(systemctl is-active "basalt-ampere@${slug}" 2>/dev/null || true)"
+		[[ -n ${unit} ]] || unit="-"
+	fi
+
+	model="-"
+	size="-"
+	state="?"
+	hostport="-"
+	if [[ -r ${dir} ]]; then
+		if [[ -f ${dir}/basalt-${slug}.json ]]; then
+			state="ready"
+			model="$(python3 - "${dir}/basalt-${slug}.json" <<'PY' 2>/dev/null || echo '-'
+import json, sys
+try:
+	print(json.load(open(sys.argv[1]))["models"][0]["model"].rsplit("/", 1)[-1])
+except Exception:
+	print("-")
+PY
+)"
+		else
+			state="partial"
+		fi
+		pack="$(find "${dir}" -maxdepth 1 -type f \( -name '*.basalt' -o -name '*.part' \) 2>/dev/null | head -n 1 || true)"
+		if [[ -n ${pack} ]]; then
+			size="$(du -h -- "${pack}" 2>/dev/null | cut -f1 || true)"
+			[[ -n ${size} ]] || size="-"
+		fi
+		conf="${etc}/${slug}/daemon.conf"
+		if [[ -r ${conf} ]]; then
+			host="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}BASALT_HOST=//p' "${conf}" | tail -n 1 | tr -d '"')"
+			port="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}BASALT_PORT=//p' "${conf}" | tail -n 1 | tr -d '"')"
+			hostport="${host:-?}:${port:-?}"
+		fi
+	fi
+
+	printf '%-22s %-22s %-8s %-8s %-17s %s\n' \
+		"${slug}" "${model}" "${size}" "${state}" "${hostport}" "${unit}"
+done
+
+[[ ${found} == 1 ]] || {
+	echo "no Basalt instances: ${lib} holds none"
+	echo "  what a host can download: basalt-ampere-list-available"
+}

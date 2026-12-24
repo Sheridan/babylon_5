@@ -1,0 +1,113 @@
+#!/bin/bash
+# Remove a Basalt model instance: its pack, its run config and its env file.
+# A running instance is refused - stop the unit first.
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+usage: basalt-ampere-rm-model [-y|--yes] [-f|--force] <id>
+
+Removes the instance of a catalog model (id or slug, basalt-ampere-list-available
+lists them): the directory /var/lib/basalt-ampere/<slug> (the pack - tens of GB -
+and its run config) and the env file /etc/basalt-ampere/<slug>/daemon.conf.
+
+A running instance is refused: stop it first (the message names the command).
+An instance whose unit was ENABLED is removed too, but the enablement stays
+behind as a dangling wants symlink - the reminder prints the systemctl
+disable command; a dangling symlink only fails that instance's start at
+boot, nothing else.
+
+-y, --yes   no confirmation prompt (for scripting)
+-f, --force remove even a RUNNING instance (the unit is stopped first)
+
+Runs as root: the instance lives below /var/lib/basalt-ampere and the env file below
+/etc/basalt-ampere. Removing the files never touches the shared tree (/opt/basalt-ampere)
+nor any other instance.
+EOF
+}
+
+yes=0
+force=0
+target=""
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		-y | --yes) yes=1 ;;
+		-f | --force) force=1 ;;
+		-h | --help)
+			usage
+			exit 0
+			;;
+		-*)
+			echo "basalt-ampere-rm-model: unknown option: $1 (see --help)" >&2
+			exit 2
+			;;
+		*)
+			[[ -z ${target} ]] || {
+				echo "basalt-ampere-rm-model: one model at a time" >&2
+				exit 2
+			}
+			target="$1"
+			;;
+	esac
+	shift
+done
+[[ -n ${target} ]] || {
+	usage >&2
+	exit 2
+}
+
+catalog="${BASEALT_CATALOG:-/usr/lib/basalt-ampere/basalt-catalog}"
+lib="${BASEALT_LIB:-/var/lib/basalt-ampere}"
+etc="${BASEALT_ETC:-/etc/basalt-ampere}"
+
+[[ -x ${catalog} ]] || {
+	echo "basalt-ampere-rm-model: ${catalog} is missing - app-ai/basalt-ampere does not seem to be installed" >&2
+	exit 1
+}
+# the catalog resolves the id/slug (and refuses an unknown one before
+# anything is touched)
+slug="$( "${catalog}" slug "${target}" )" || exit $?
+dir="${lib}/${slug}"
+conf_dir="${etc}/${slug}"
+
+[[ -d ${dir} || -d ${conf_dir} ]] || {
+	echo "basalt-ampere-rm-model: '${slug}' is not installed (${dir} does not exist)" >&2
+	exit 1
+}
+
+if [[ ${EUID} -ne 0 ]]; then
+	echo "basalt-ampere-rm-model: must run as root (removes ${dir} and ${conf_dir})" >&2
+	exit 1
+fi
+
+unit="basalt-ampere@${slug}"
+if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "${unit}"; then
+	if [[ ${force} != 1 ]]; then
+		echo "basalt-ampere-rm-model: ${unit} is running - stop it first:" >&2
+		echo "  systemctl stop ${unit}" >&2
+		echo "  (or re-run with --force to stop and remove)" >&2
+		exit 1
+	fi
+	echo "stopping ${unit} (--force)"
+	systemctl stop "${unit}" || true
+fi
+
+if [[ ${yes} != 1 ]]; then
+	read -rp "Remove instance '${slug}' (${dir}, ${conf_dir})? [y/N] " reply
+	[[ ${reply,,} == y* ]] || exit 1
+fi
+
+rm -rf -- "${dir}"
+rm -rf -- "${conf_dir}"
+
+cat <<EOF
+
+Removed: ${slug}
+EOF
+if command -v systemctl >/dev/null 2>&1 && systemctl is-enabled --quiet "${unit}" 2>/dev/null; then
+	cat <<EOF
+The unit was enabled - the enablement stays as a dangling symlink; clear it:
+  systemctl disable ${unit}
+EOF
+fi
+echo "The shared tree (/opt/basalt-ampere) and the other instances are untouched."

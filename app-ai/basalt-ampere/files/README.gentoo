@@ -1,0 +1,161 @@
+Basalt-Ampere in the babylon_5 overlay
+======================================
+
+Basalt-Ampere is the community NVIDIA Ampere fork of the Basalt local
+inference engine for large language models (the C++ engine and its Python
+server, OpenAI/Anthropic APIs): fork chain jesdga95/basalt (Blackwell) ->
+KurrynDev13/Basalt-Ada -> dunkman/Basalt-Ampere (sm_86). Like app-ai/basalt
+it is packaged as ONE package, not a family: a single engine binary, no GPU
+runtime bundled into it (the CUDA runtime is linked statically by upstream,
+cuBLAS is dlopen'd from the system), and the server is found by the binary
+as the sibling of its own bin/ folder (change add-basalt-ampere-ebuild).
+
+It installs ALONGSIDE app-ai/basalt (the Blackwell build): its own tree,
+wrapper, tools, service template and state directories, no file overlaps
+and no blockers - a host with an Ampere card serves with this package, a
+host with Blackwell keeps app-ai/basalt; both may be installed at once
+(design D1). The engine is built for the single sm_86 target of the fork's
+releases; the fork's README also lists Ada (sm_89) cards as runnable with
+it. The service user is the same `basalt` (acct-user/basalt +
+acct-group/basalt are reused, no new acct packages).
+
+Layout
+------
+* /usr/bin/basalt-ampere - wrapper exec'ing the engine binary of the tree
+  below (the binary computes the tree root from its own path, so it works
+  from anywhere); the engine tree layout is the release archive's
+* /opt/basalt-ampere/bin/{basalt,basalt-bench,basalt-device,basalt-vision} -
+  the engine, the benchmark driver, the device probe and the image-encoder
+  sidecar
+* /opt/basalt-ampere/serve/ - the Python server (the OpenAI/Anthropic API,
+  the web UI and its stats page); `basalt-ampere serve` runs it as
+  `python -m serve.server` from /opt/basalt-ampere
+* /opt/basalt-ampere/data/ - the expert profiles, the draft vocabularies,
+  the bench fixtures and flags.toml the engine reads at run time
+* /opt/basalt-ampere/tools/ - tokenizer.py, model_file.py (the .basalt
+  reader) and the v1-to-v2 config migration
+* /opt/basalt-ampere/.venv/bin/python - a symlink to the ebuild's python:
+  the interpreter `basalt serve` and `basalt doctor` default to. No
+  pyvenv.cfg beside it, so it is not a venv - the server runs on the system
+  python with the portage-installed dev-python dependencies (numpy, jinja2,
+  markupsafe, regex, pyyaml, tqdm, pillow, pypdf, psutil). pip/uv are never
+  involved; upstream's uv.lock pins are documented by the shipped
+  pyproject.toml/uv.lock but not enforced
+* /opt/basalt-ampere/docs/ - the upstream documentation (minus the web-only
+  folders); /usr/share/doc is the usual place for the rest
+* /usr/bin/basalt-ampere-{list-available,download-model,list-installed,
+  models-inspect,rm-model} - the host-facing model tools;
+  /usr/lib/basalt-ampere/basalt-catalog is their catalog helper (parses the
+  installed docs/models/models.json and the built marker, runs nothing)
+* /usr/lib/basalt-ampere/built-models - the architectures this build
+  compiled in (the -DBASALT_MODELS list, one per line); the tools answer
+  "compiled in?" with it, and basalt-ampere-download-model refuses a model
+  it does not name
+* /var/lib/basalt-ampere/<slug>/ - one instance per model (the pack, the
+  basalt-<slug>.json run config and whatever state the server keeps); owner
+  basalt, 0750. Separate from app-ai/basalt's /var/lib/basalt: the pack and
+  run-config formats of the fork (upstream base 0.10.0) and of app-ai/basalt
+  (0.11.0) were never compared, so the two trees never mix
+* /etc/basalt-ampere/<slug>/daemon.conf - BASALT_HOST/BASALT_PORT/
+  BASALT_API_KEY of the instance (0640 root:basalt; the API key is generated
+  at download time)
+* /usr/lib/systemd/system/basalt-ampere@.service - the instance template
+
+Serving a model (systemd)
+-------------------------
+Nothing is enabled or started by the merge: a web server on this machine is
+an explicit decision, and a running model pins VRAM and a large share of
+RAM for its expert tier (upstream's own warning). The models are not shipped
+with the package. Three steps:
+
+    1. basalt-ampere-list-available                   # what exists and what
+                                                      # this build compiled
+                                                      # in (BUILT)
+    2. basalt-ampere-download-model <id> [--pack F]   # the pack from
+                                                      # Hugging Face (tens
+                                                      # of GB, resumable;
+                                                      # gated repos need
+                                                      # HF_TOKEN)
+    3. systemctl enable --now basalt-ampere@<slug>    # logs: journalctl -u
+                                                      # basalt-ampere@<slug>
+
+Each instance serves its own model from its own run config - the configs
+are independent, and one port is held by one running instance (the default
+8080; give another instance its BASALT_PORT in its daemon.conf - note that
+app-ai/basalt instances hold ports in their own tree, so a port free for one
+engine says nothing about the other). The fork's catalog (upstream base
+0.10.0) carries no published pack names; basalt-ampere-download-model
+lists the repository's .basalt files through the Hugging Face hub API at
+run time (smallest first) and keeps the same --pack/resume/gate flow. The
+APIs are the upstream ones (OpenAI at /v1, Anthropic at /v1/messages),
+guarded by the instance's BASALT_API_KEY. Installed:
+basalt-ampere-list-installed; details: basalt-ampere-models-inspect <id>;
+remove: basalt-ampere-rm-model <id> (it refuses a running instance).
+
+Without the service the engine runs directly, exactly as upstream's quick
+start does - `basalt-ampere serve --config FILE` for a config of your own,
+or `basalt-ampere serve MODEL.basalt` for a single pack; `basalt-ampere
+doctor` checks the machine first (driver, GPU, cuBLAS, python packages,
+FFmpeg for video).
+
+Requirements
+------------
+* An NVIDIA Ampere GPU - compute capability 8.6 (RTX 30-series, RTX
+  A-series: the ebuild builds for exactly that one architecture, the fork's
+  cmake/target_arch.cmake accepts 80/86/89/120/121 and its README lists Ada
+  sm_89 as runnable with the 86 build too); an sm_80 datacentre card (A100,
+  A30) needs a build for 80 - out of scope here
+* An NVIDIA driver of the R580 branch or newer (upstream's
+  data/min-driver.txt); `basalt-ampere doctor` names each missing piece with
+  its fix
+* dev-util/nvidia-cuda-toolkit >= 13 at run time: cuBLAS/cuBLASLt are loaded
+  from the system on first use (nothing GPU-related is bundled into the tree)
+* A CPU with AVX2 (x86-64); glibc 2.38 and a libstdc++ with GLIBCXX_3.4.32
+  - the same floor the upstream release archives carry, so Ubuntu 22.04
+  (glibc 2.35) is out
+
+Models (USE flags)
+------------------
+The engine compiles the model architectures into the binary; the eleven USE
+flags carry the fork's model ids (the same list as app-ai/basalt: qwen4exp
+covers Qwen3.8-Flash-Next and Qwen4-35B-A3B, deepseek41 is DeepSeek-V4.1-
+Flash, and so on - the mapping is in metadata.xml). The overlay enables all
+of them by default; a pack of a model the build left out is rejected at load
+with upstream's own message naming the flags to rebuild with.
+
+Trim the set in /etc/portage/package.use to cut the build - DeepSeek is the
+heaviest model upstream ships:
+
+    app-ai/basalt-ampere -deepseek41
+
+At least one model flag must stay on (the ebuild rejects an all-off set;
+upstream's configure fails on an empty BASALT_MODELS anyway).
+
+The fork adds native sm_86 kernels (FP16-MMA/cp.async paths instead of the
+hardware FP8/FP4/TMA fast paths of Ada/Blackwell), hybrid k8v4 paged KV
+streaming, an MTP expert LRU cache for small cards and trim commands - none
+of it is a build option. There are no peer-arch USE flags here: the fork's
+releases compile the single sm_86 main target only (design D4). The ffmpeg
+flag pulls in media-video/ffmpeg for the video decode of chat attachments;
+the decode is dlopen'd at run time, so the build is unaffected either way.
+
+Building overrides
+------------------
+* BASALT_CUDA_HOST_GCC=<N> - the gcc slot nvcc hosts with; by default the
+  newest installed slot within the range the toolkit accepts (read from its
+  crt/host_config.h) and the upstream floor (GCC 13) allows. The whole tree
+  builds with that gcc, like app-ai/basalt and the strata engines
+* The user's CXXFLAGS are not forwarded to nvcc's host passes: upstream
+  keeps a per-file instruction-set design (every vector extension guarded
+  per file), and a global -march would fight it. CXXFLAGS still reach every
+  plain C/C++ file
+
+License note
+------------
+The engine links the CUDA runtime statically, so NVIDIA's object code
+travels inside every binary: LICENSE="MIT NVIDIA-CUDA" and
+RESTRICT="bindist mirror" (binary redistribution of the build artifact is
+restricted by the CUDA EULA, and the license group carries the
+mirror-removal attribute; the distfile itself is plain MIT source). Unlike
+the strata engines, nothing is bundled: no runtime libraries live in
+/opt/basalt-ampere.

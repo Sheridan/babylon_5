@@ -1,0 +1,50 @@
+[Unit]
+Description=Basalt-Ampere local LLM inference server (model %i)
+Documentation=https://github.com/dunkman/Basalt-Ampere
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=basalt
+Group=basalt
+# One installed model per instance: the run config basalt-ampere-download-model
+# wrote below /var/lib/basalt-ampere names the pack and the serving defaults
+# (kv, context); the server keeps its own state next to that config - never in
+# the shared tree. A model pins VRAM and a large share of RAM for its expert
+# tier while it runs: start one model per PC, on one port.
+Environment=HOME=/var/lib/basalt-ampere
+# the host address/port knob, adjusted per instance; the API key generated at
+# download time is demanded by both APIs (OpenAI at /v1, Anthropic at
+# /v1/messages). 0640 root:basalt: the service reads it as User=basalt, the
+# group bit allows that without making the file world-readable
+EnvironmentFile=/etc/basalt-ampere/%i/daemon.conf
+# --host/--port override the config's server block at start; the model and the
+# serving defaults come from the run config the instance was installed with
+ExecStart=/usr/bin/basalt-ampere serve --config /var/lib/basalt-ampere/%i/basalt-%i.json --host ${BASALT_HOST} --port ${BASALT_PORT} --api-key ${BASALT_API_KEY}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+# the whole tree stays writable for the service: instances are added and
+# removed while a server runs, so /var/lib/basalt-ampere cannot be read-only
+ReadWritePaths=/var/lib/basalt-ampere
+# the /dev/nvidia* nodes are 0660 root:video on a stock NVIDIA stack - the
+# engine's CUDA init needs the group (as the strata, maya and basalt units
+# have it; render is the DRI/ROCm group and Basalt does not use it)
+SupplementaryGroups=video
+# a serving model is useless to the host without a timeout - a wedged engine
+# process must not hold the unit forever; the model's first start loads
+# weights for a while, so only the stop side is bounded
+TimeoutStopSec=30
+# the engine reads its weights straight from NVMe under memory pressure (the
+# experts tier); letting the OOM killer take the whole system down instead is
+# the opposite of the point
+OOMPolicy=stop
+
+[Install]
+WantedBy=multi-user.target

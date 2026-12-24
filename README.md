@@ -23,6 +23,7 @@ sync-uri = https://github.com/Sheridan/babylon_5
 | Пакет | Описание | Репозиторий |
 |---|---|---|
 | app-ai/basalt | локальный движок инференса LLM под NVIDIA Blackwell: C++-движок с скомпилированными архитектурами моделей, API-сервер, совместимый с OpenAI/Anthropic | [jesdga95/basalt](https://github.com/jesdga95/basalt) |
+| app-ai/basalt-ampere | форк Basalt под NVIDIA Ampere (sm_86, RTX 30-series): тот же состав (C++-движок, API-сервер OpenAI/Anthropic), ставится параллельно с app-ai/basalt | [dunkman/Basalt-Ampere](https://github.com/dunkman/Basalt-Ampere) |
 | app-ai/maya | запуск крупных открытых MoE-моделей на локальных GPU: C++-движки, веб-дашборд, API, совместимые с OpenAI/Anthropic | [mw00/project-maya](https://github.com/mw00/project-maya) |
 | app-ai/opencode-bin | открытый AI coding-агент (готовый бинарник) | [anomalyco/opencode](https://github.com/anomalyco/opencode) |
 | app-ai/openspec-bin | CLI spec-driven-разработки (SDD) для AI coding-ассистентов (готовый бинарник) | [Fission-AI/OpenSpec](https://github.com/Fission-AI/OpenSpec) |
@@ -42,7 +43,7 @@ sync-uri = https://github.com/Sheridan/babylon_5
 | sys-kernel/gpu-unlock | out-of-tree модуль ядра: снимает кап скорости tensor cores на GeForce RTX 20/30/40 (initramfs, до загрузки драйвера NVIDIA) | [Zagitta/gpu-unlock](https://github.com/Zagitta/gpu-unlock) |
 | sys-libs/cpptoolslib | простые утилиты: строки, сеть, файловая система | [Sheridan/cpptoolslib](https://github.com/Sheridan/cpptoolslib) |
 | sys-libs/loggerlib | простая библиотека логирования | [Sheridan/loggerlib](https://github.com/Sheridan/loggerlib) |
-| acct-user, acct-group | сервисные пользователи и группы для maya, observer, strata | — |
+| acct-user, acct-group | сервисные пользователи и группы для basalt, maya, observer, strata | — |
 
 USE-флаги оверлея — `profiles/use.local.desc`; собственный eclass —
 `eclass/strata-engine.eclass`.

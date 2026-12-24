@@ -24,4 +24,16 @@ app-ai/basalt:museglimmer - Compile the Muse Glimmer 1.5 architecture (upstream 
 app-ai/basalt:peer-ada - Compile the peer-tier expert kernels for Ada cards (sm_89) next to the Blackwell ones, so a non-Blackwell card can serve as the expert tier
 app-ai/basalt:peer-ampere - Compile the peer-tier expert kernels for Ampere cards (sm_80, sm_86) next to the Blackwell ones, so a non-Blackwell card can serve as the expert tier
 app-ai/basalt:ffmpeg - Pull in media-video/ffmpeg for the runtime video decode of chat attachments (the decode is dlopen'd at run time; the build is unaffected)
+app-ai/basalt-ampere:qwen4exp - Compile the Qwen3.8-Flash-Next and Qwen4-35B-A3B architectures (upstream model id qwen4exp)
+app-ai/basalt-ampere:deepseek41 - Compile the DeepSeek-V4.1-Flash architecture (upstream model id deepseek41; the heaviest build)
+app-ai/basalt-ampere:qwen35 - Compile the Qwen3.8-27B architecture (upstream model id qwen35)
+app-ai/basalt-ampere:qwen35moe - Compile the Qwen3.6-35B-A3B architecture (upstream model id qwen35moe)
+app-ai/basalt-ampere:hy4flash - Compile the Hy4-flash architecture (upstream model id hy4flash)
+app-ai/basalt-ampere:inkling2 - Compile the Inkling 2 Mini architecture (upstream model id inkling2)
+app-ai/basalt-ampere:ernie55 - Compile the ERNIE-5.5-Flash architecture (upstream model id ernie55)
+app-ai/basalt-ampere:gemma4 - Compile the Gemma 4 architecture (upstream model id gemma4)
+app-ai/basalt-ampere:glm5next - Compile the GLM-5.3-Flash architecture (upstream model id glm5next)
+app-ai/basalt-ampere:mistral5 - Compile the Mistral 5 Nano architecture (upstream model id mistral5)
+app-ai/basalt-ampere:museglimmer - Compile the Muse Glimmer 1.5 architecture (upstream model id museglimmer)
+app-ai/basalt-ampere:ffmpeg - Pull in media-video/ffmpeg for the runtime video decode of chat attachments (the decode is dlopen'd at run time; the build is unaffected)
 sys-kernel/gpu-unlock:firmware - Download the pinned NVIDIA 610.43.03 driver inputs and generate the firmware assets the module loads
