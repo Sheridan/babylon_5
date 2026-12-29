@@ -1,0 +1,23 @@
+# Design
+
+## Решения
+
+1. **Источник versioned-эбилда — master, не дерево тега `v0.8.0`.** Формулировка подтверждения оператора — «versioned-эбилд mcp-gentoo-0.8.0.ebuild из bundled-дерева deployment/gentoo/ апстрима (тег v0.8.0)» — уточняется разведкой: тег `v0.8.0` (sha `b1a7776`, 18:46 UTC) создан **до** мержа PR #33 (19:21 UTC); в дереве тега и тарболе тега versioned-эбилда нет (tarball содержит bundled-дерево только с `mcp-gentoo-9999.ebuild` и старым AUX). Эбилд существует на master (HEAD `e737a4d`) — это штатный порядок релизного процесса апстрима (ADR 0040: tag → release → versioned-ebuild PR). Версия при этом берётся из тега: SRC_URI эбилда — `…/archive/refs/tags/v${PV}.tar.gz` (тарбол `v0.8.0`, хеши сверены с DIST-записями Manifest'а апстрима — совпали). План правки не меняется; расхождение — только уточнение ref'а источника, зафиксировано здесь и в отчёте.
+
+2. **`mcp-gentoo-9999.ebuild` не правится.** Diff оверлейного эбилда с bundled-эбилдом master HEAD пуст (проверено 29.12) — ресинхронизация не требуется. Live-эбилд остаётся в каталоге по правилу проекта (`context` в `openspec/config.yaml`: live-`9999` не удаляется, ресинхронизируется на месте — здесь «на месте» уже актуален).
+
+3. **AUX `files/mcp-gentoo.service` — дословная копия bundled-файла апстрима (master, 1537 Б).** Единственное расхождение с оверлейным AUX (1531 Б) — комментарий в `[Service]`: «loopback-only binding» → «bind-address validation» (последствие архива `wildcard-bind-addresses`, ADR 0037/0038: bind-address на выбор администратора, wildcard-словарь; апстрим перегенерировал свой Manifest тем же фактом — коммит `fc43acb`). Файл юнита — не version-зависимый (flat-`files/`), правится на месте; версионный каталог `files/<PV>/` не создаётся (эбилд 0.8.0 и 9999 используют один и тот же AUX — `systemd_dounit "${FILESDIR}/mcp-gentoo.service"`).
+
+4. **Импорт — дословная копия, без адаптаций.** Bundled-эбилд `mcp-gentoo-0.8.0.ebuild` не содержит пинов, требующих адаптации: RDEPEND идентичен оверлейному `9999` (`>=dev-python/mcp-2.4`, `<dev-python/mcp-3` — разрешается оверлейным `mcp-2.4.0`; lockstep-требование спеки `mcp-packaging` соблюдано). Конфликтов с инвариантами оверлея/спека не выявлено: systemd-юнит есть, пользователь root (как и в 9999), `GPL-3+`, `KEYWORDS="~amd64 ~arm64"` — та же конвенция, что у `dev-python/{mcp,mcp-types}` оверлея. `RESTRICT="test"` сохранён (дизайн апстрима: тесты живут в `make check`/QEMU-стенде).
+
+5. **Повторный импорт `dev-python/*` не требуется.** Все пять bundled-эбилдов семейства (`mcp`/`mcp-types` 2.3.0+2.4.0, `sse-starlette` 3.7.1) побайтово совпадают с оверлейными (diff пуст, проверено 29.12) — дрейфа с прошлого импорта (`2026-12-24-import-mcp-2-4-0`) нет.
+
+6. **Дельта спеки — в `mcp-packaging`.** Спек семейства уже содержит требование про пины `app-admin/mcp-gentoo` (lockstep) и происхождение bundled-импорта `dev-python`-эбилдов; семейство определено общим апстримом `Sheridan/mcp-gentoo` (все четыре пакета). Отдельный спек `mcp-gentoo-packaging` не заводится — объём (версионный эбилд + AUX-синк) покрывается MODIFIED «Происхождение bundled-импорта» (распространение на versioned-эбилд приложения), MODIFIED «Lockstep-пины семейства mcp» (оба эбилда приложения) и ADDED «Версия app-admin/mcp-gentoo» + «Синхронизация AUX app-admin/mcp-gentoo».
+
+7. **Проверка из рабочего дерева через `PORTDIR_OVERLAY`.** Установленный клон `/var/db/repos/babylon_5` нового эбилда не содержит; ручные копирования в него запрещены (`context` оверлея) — обновление клона только штатно (commit → `emerge --sync babylon_5`), это follow-up пользователя. Distfile `mcp-gentoo-0.8.0.tar.gz` в DISTDIR отсутствует → генерация Manifest с fetch под sudo (рецепт `build-package` §1).
+
+## Риски и fallback
+
+- **`--buildpkgonly` для `app-admin/mcp-gentoo-0.8.0`**: RDEPEND-пины разрешаются в дереве (оверлейный `mcp-2.4.0`); прецедент — `9999` успешно собран `--buildpkgonly` 24.12 (change `2026-12-24-import-mcp-2-4-0`, task 3.3) при том же наборе зависимостей. BDEPEND (hatchling-стек `distutils-r1`) — смержен на хосте (тем же прецедентом). Риск незначительный; при отказе разрешения — fallback `ebuild <file> clean unpack` с пометкой в отчёт (рецепт `build-package` §3).
+- **Digest-гейт**: после правки AUX и добавления эбилда Manifest обязательно перегенерировать (прецедент: change `2026-12-24-import-mcp-2-4-0`, task 2.6 — emerge отказал «Digest verification failed» до перегенерации).
+- **Fetch тарбола**: distfile отсутствует в DISTDIR; sudo-fetch при `ebuild … manifest` — штатный путь (владельцы в DISTDIR выставляет portage сам).
