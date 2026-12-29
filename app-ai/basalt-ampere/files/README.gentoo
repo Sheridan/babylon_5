@@ -14,9 +14,9 @@ It installs ALONGSIDE app-ai/basalt (the Blackwell build): its own tree,
 wrapper, tools, service template and state directories, no file overlaps
 and no blockers - a host with an Ampere card serves with this package, a
 host with Blackwell keeps app-ai/basalt; both may be installed at once
-(design D1). The engine is built for the single sm_86 target of the fork's
-releases; the fork's README also lists Ada (sm_89) cards as runnable with
-it. The service user is the same `basalt` (acct-user/basalt +
+(design D1). The engine is built for the single sm_86 main target
+(design D4); the fork's README also lists Ada (sm_89) cards as runnable
+with it. The service user is the same `basalt` (acct-user/basalt +
 acct-group/basalt are reused, no new acct packages).
 
 Layout
@@ -54,8 +54,9 @@ Layout
 * /var/lib/basalt-ampere/<slug>/ - one instance per model (the pack, the
   basalt-<slug>.json run config and whatever state the server keeps); owner
   basalt, 0750. Separate from app-ai/basalt's /var/lib/basalt: the pack and
-  run-config formats of the fork (upstream base 0.10.0) and of app-ai/basalt
-  (0.11.0) were never compared, so the two trees never mix
+  run-config formats of the fork and of app-ai/basalt were never compared
+  (the fork carries the same upstream base, 0.11.0, since the v0.11.0
+  sync), so the two trees never mix
 * /etc/basalt-ampere/<slug>/daemon.conf - BASALT_HOST/BASALT_PORT/
   BASALT_API_KEY of the instance (0640 root:basalt; the API key is generated
   at download time)
@@ -84,11 +85,13 @@ are independent, and one port is held by one running instance (the default
 8080; give another instance its BASALT_PORT in its daemon.conf - note that
 app-ai/basalt instances hold ports in their own tree, so a port free for one
 engine says nothing about the other). The fork's catalog (upstream base
-0.10.0) carries no published pack names; basalt-ampere-download-model
-lists the repository's .basalt files through the Hugging Face hub API at
-run time (smallest first) and keeps the same --pack/resume/gate flow. The
-APIs are the upstream ones (OpenAI at /v1, Anthropic at /v1/messages),
-guarded by the instance's BASALT_API_KEY. Installed:
+0.11.0) carries the published pack names of most models;
+basalt-ampere-download-model reads them first and, for the entries the
+catalog leaves nameless (GLM-5.3-Flash), lists the repository's .basalt
+files through the Hugging Face hub API at run time (smallest first) -
+the same --pack/resume/gate flow either way. The APIs are the upstream
+ones (OpenAI at /v1, Anthropic at /v1/messages), guarded by the
+instance's BASALT_API_KEY. Installed:
 basalt-ampere-list-installed; details: basalt-ampere-models-inspect <id>;
 remove: basalt-ampere-rm-model <id> (it refuses a running instance).
 
@@ -134,9 +137,11 @@ upstream's configure fails on an empty BASALT_MODELS anyway).
 The fork adds native sm_86 kernels (FP16-MMA/cp.async paths instead of the
 hardware FP8/FP4/TMA fast paths of Ada/Blackwell), hybrid k8v4 paged KV
 streaming, an MTP expert LRU cache for small cards and trim commands - none
-of it is a build option. There are no peer-arch USE flags here: the fork's
-releases compile the single sm_86 main target only (design D4). The ffmpeg
-flag pulls in media-video/ffmpeg for the video decode of chat attachments;
+of it is a build option. There are no peer-arch USE flags here: this
+package builds the single sm_86 main target (design D4; the fork's
+v0.11.0-ampere.4 release archives add a separate sm_80 build for
+A100/A30 - out of scope here). The ffmpeg flag pulls in
+media-video/ffmpeg for the video decode of chat attachments;
 the decode is dlopen'd at run time, so the build is unaffected either way.
 
 Building overrides
