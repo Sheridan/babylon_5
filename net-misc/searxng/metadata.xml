@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>gorlov.maxim@gmail.com</email>
+		<name>Горлов Максим</name>
+	</maintainer>
+	<longdescription>
+		SearXNG is a free internet metasearch engine: it aggregates results
+		from dozens of search engines while neither tracking nor profiling
+		users.  The app runs as a WSGI application served by exactly one
+		WSGI server (gunicorn or uwsgi, the overlay defaults to gunicorn)
+		bound to loopback, meant to run behind a reverse proxy.
+	</longdescription>
+	<use>
+		<flag name="gunicorn">Serve the WSGI application with www-servers/gunicorn (gthread workers); exactly one of gunicorn/uwsgi, the overlay defaults to gunicorn</flag>
+		<flag name="uwsgi">Serve the WSGI application with www-servers/uwsgi; exactly one of gunicorn/uwsgi, the overlay defaults to gunicorn</flag>
+	</use>
+	<upstream>
+		<bugs-to>https://github.com/searxng/searxng/issues</bugs-to>
+		<remote-id type="github">searxng/searxng</remote-id>
+	</upstream>
+</pkgmetadata>

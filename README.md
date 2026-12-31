@@ -34,17 +34,21 @@ sync-uri = https://github.com/Sheridan/babylon_5
 | app-admin/mcp-gentoo\* | MCP-сервер для управления пакетами Gentoo | [Sheridan/mcp-gentoo](https://github.com/Sheridan/mcp-gentoo) |
 | app-admin/observer\* | шаблонный маршрутизатор событий многие-ко-многим с доставкой в Telegram | [Sheridan/observer](https://github.com/Sheridan/observer) |
 | app-portage/aimerge\* | AI-обёртка над emerge для Gentoo (версия пинится к sys-apps/portage) | [Sheridan/aimerge](https://github.com/Sheridan/aimerge) |
+| dev-python/curl-cffi | Python-биндинги для curl-impersonate (зависимость net-misc/searxng) | [lexiforest/curl_cffi](https://github.com/lexiforest/curl_cffi) |
 | dev-python/mcp | SDK Model Context Protocol (MCP) | [modelcontextprotocol/python-sdk](https://github.com/modelcontextprotocol/python-sdk) |
 | dev-python/mcp-types | wire-типы Model Context Protocol (MCP) | [modelcontextprotocol/python-sdk](https://github.com/modelcontextprotocol/python-sdk) |
 | dev-python/sse-starlette | SSE-плагин для Starlette | [sysid/sse-starlette](https://github.com/sysid/sse-starlette) |
 | dev-python/textual | фреймворк для современных TUI | [Textualize/textual](https://github.com/Textualize/textual) |
+| dev-python/whitenoise | раздача статики Python WSGI-приложений (зависимость net-misc/searxng) | [evansd/whitenoise](https://github.com/evansd/whitenoise) |
 | dev-util/qcachegrind | графический просмотр calltree/DAG вывода Valgrind | [KDE/kcachegrind](https://github.com/KDE/kcachegrind) |
 | net-libs/paho-mqtt-c | клиентская библиотека MQTT (Eclipse Paho, C) | [eclipse/paho.mqtt.c](https://github.com/eclipse/paho.mqtt.c) |
 | net-libs/paho-mqtt-cpp | клиентская библиотека MQTT (Eclipse Paho, C++) | [eclipse/paho.mqtt.cpp](https://github.com/eclipse/paho.mqtt.cpp) |
+| net-misc/curl-impersonate | сборка curl, имитирующая TLS-фингерпринты реальных браузеров (runtime-бэкенд dev-python/curl-cffi) | [lexiforest/curl-impersonate](https://github.com/lexiforest/curl-impersonate) |
+| net-misc/searxng\* | self-hosted метапоисковик: агрегирует результаты поисковых движков без трекинга пользователей; WSGI-приложение за nginx | [searxng/searxng](https://github.com/searxng/searxng) |
 | sys-kernel/gpu-unlock | out-of-tree модуль ядра: снимает кап скорости tensor cores на GeForce RTX 20/30/40 (initramfs, до загрузки драйвера NVIDIA) | [Zagitta/gpu-unlock](https://github.com/Zagitta/gpu-unlock) |
 | sys-libs/cpptoolslib | простые утилиты: строки, сеть, файловая система | [Sheridan/cpptoolslib](https://github.com/Sheridan/cpptoolslib) |
 | sys-libs/loggerlib | простая библиотека логирования | [Sheridan/loggerlib](https://github.com/Sheridan/loggerlib) |
-| acct-user, acct-group | сервисные пользователи и группы для basalt, grafana-image-renderer, maya, observer, strata | — |
+| acct-user, acct-group | сервисные пользователи и группы для basalt, grafana-image-renderer, maya, observer, searxng, strata | — |
 
 USE-флаги оверлея — `profiles/use.local.desc`; собственный eclass —
 `eclass/strata-engine.eclass`.

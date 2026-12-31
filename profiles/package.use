@@ -37,3 +37,9 @@ app-ai/basalt qwen4exp deepseek41 qwen35 qwen35moe hy4flash inkling2 ernie55 gem
 # with `app-ai/basalt-ampere -deepseek41 ...`; an all-off set is rejected
 # by the ebuild.
 app-ai/basalt-ampere qwen4exp deepseek41 qwen35 hy4flash inkling2 ernie55 gemma4 glm5next mistral5 museglimmer
+
+# SearXNG runs the app behind exactly one WSGI server (the ebuild's
+# REQUIRED_USE "^^ ( gunicorn uwsgi )"), so the overlay picks one for
+# every user of this overlay: gunicorn.  Switch with
+# `net-misc/searxng -gunicorn uwsgi`.
+net-misc/searxng gunicorn

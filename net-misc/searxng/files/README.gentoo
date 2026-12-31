@@ -1,0 +1,126 @@
+searxng on Gentoo
+=================
+
+SearXNG is a self-hosted metasearch engine: it aggregates results from
+dozens of search engines while neither tracking nor profiling users.
+This package installs the app from the upstream git master (live
+ebuild — upstream ships no releases), a systemd unit, and a
+configuration stub with safe defaults.
+
+The service is the WSGI application (searx.webapp:app) served by a WSGI
+server — not searxng-run, the upstream console script that starts the
+Flask development server ("Do not use in a production setting"; it is
+installed for debugging only and the unit does not use it).
+
+Layout
+------
+* /usr/bin/searxng-run - upstream console script (Flask development
+  server; debugging only)
+* /etc/searxng/settings.yml - configuration stub (0640, group searxng,
+  CONFIG_PROTECTED)
+* /usr/lib/systemd/system/searxng.service - unit file
+* /var/lib/searxng - writable home for the service user (the unit's
+  working directory)
+
+The service user and group (searxng) are provided by the
+acct-user/acct-group packages from this overlay.  Logging goes to
+journald — the package creates no log directory.
+
+Before the first start: secret_key
+----------------------------------
+The settings stub ships server.secret_key as the upstream placeholder
+"ultrasecretkey", and SearXNG refuses to start with it (safe-failure —
+the process exits with a clear error instead of running with a default
+secret).  Generate a real key and replace the placeholder:
+
+  openssl rand -hex 32
+
+then edit /etc/searxng/settings.yml (server.secret_key).  The file is
+CONFIG_PROTECTED: your edit survives package upgrades.
+
+Enabling the service
+--------------------
+  systemctl enable --now searxng
+
+The service listens on http://127.0.0.1:8888 (loopback only).  It is
+meant to run behind a reverse proxy — see below.
+
+Configuration
+-------------
+The stub enables the upstream defaults (use_default_settings: true) and
+sets only two things: server.secret_key (above) and server.limiter:
+false.  The limiter is off because a personal instance is rate-limited
+on the nginx side (limit_req); enabling it would require a valkey
+server, which this package does not pull in.  Everything else is
+documented at
+https://docs.searxng.org/admin/settings/settings.html and can be set in
+/etc/searxng/settings.yml.
+
+Behind nginx
+------------
+The service binds loopback only; TLS, the vhost, and request limits
+belong to nginx.  Example vhost:
+
+  server {
+      listen 443 ssl;
+      server_name search.example.org;
+
+      ssl_certificate     /etc/ssl/searxng/fullchain.pem;
+      ssl_certificate_key /etc/ssl/searxng/privkey.pem;
+
+      # Rate limiting on the proxy side (the SearXNG limiter stays off).
+      limit_req zone=search burst=10 nodelay;
+
+      location / {
+          proxy_pass http://127.0.0.1:8888;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+      }
+  }
+
+With a loopback nginx, SearXNG takes the client IP from X-Real-IP/
+X-Forwarded-For automatically: the proxy middleware trusts loopback
+peers by default (botdetection.trusted_proxies in
+/etc/searxng/limiter.toml — the defaults ship inside the searx package;
+widen the list there when the proxy is not on the same host).
+
+For an HTTPS frontend, also set in /etc/searxng/settings.yml:
+
+  server:
+    base_url: "https://search.example.org/"
+    image_proxy: true
+
+base_url makes absolute links (and the favicon) point at the public
+domain; image_proxy serves result images through SearXNG, which an
+HTTPS page requires (result images are otherwise fetched over plain
+HTTP and blocked as mixed content).
+
+WSGI server: gunicorn vs uwsgi
+------------------------------
+The ebuild requires exactly one WSGI server (REQUIRED_USE "^^ (
+gunicorn uwsgi )"); the overlay defaults to gunicorn via
+profiles/package.use.  Switch with:
+
+  echo "net-misc/searxng -gunicorn uwsgi" >> /etc/portage/package.use
+
+gunicorn runs the app with gthread workers — the fan-out to the
+engines goes through libcurl inside curl_cffi, which gevent's
+monkey-patching cannot intercept, so gevent workers are not used.
+uwsgi runs the same application through its python plugin.  Both unit
+files are identical except for ExecStart; only the USE-selected one is
+installed.
+
+The units ship with a modest worker set (4 workers x 8 threads for
+gunicorn, 4 processes x 8 threads for uwsgi).  For tuning, edit ExecStart
+or add a systemd drop-in (systemctl edit searxng) — the app is I/O
+bound (network fan-out to the engines), so threads help; each worker/
+process loads the full app into memory.
+
+Live ebuild note
+----------------
+The package tracks the upstream master branch: KEYWORDS="" and
+PROPERTIES="live" (overlay convention).  emerge -1 net-misc/searxng
+rebuilds against the current master; there is no version pinning
+upstream provides (no tags, no releases, no VERSION file).

@@ -3,5 +3,6 @@ acct-user
 app-ai
 dev-util
 net-libs
+net-misc
 sys-kernel
 sys-libs

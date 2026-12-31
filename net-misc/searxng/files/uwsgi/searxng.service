@@ -1,0 +1,27 @@
+[Unit]
+Description=SearXNG metasearch engine
+Documentation=https://docs.searxng.org/
+# The engine queries the search engines over the network on every
+# request, so start it after the network is up.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=searxng
+Group=searxng
+# Documented settings location (rule 1 of get_user_cfg_folder()); without
+# it the app would rely on an undocumented internal-testing fallback.
+Environment=SEARXNG_SETTINGS_PATH=/etc/searxng
+WorkingDirectory=/var/lib/searxng
+# WSGI application (searx.webapp:app) — not the searxng-run console
+# script (Flask development server; upstream: "Do not use in a production
+# setting").  The python313 plugin matches the single Python
+# implementation searx is installed for (overlay convention).  Bind
+# loopback only — nginx in front (README.gentoo).
+ExecStart=/usr/bin/uwsgi --plugins python313 --http 127.0.0.1:8888 --module searx.webapp:app --processes 4 --threads 8
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

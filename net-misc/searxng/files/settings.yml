@@ -1,0 +1,40 @@
+# SearXNG settings stub — Gentoo overlay babylon_5.
+#
+# Full documentation: https://docs.searxng.org/admin/settings/settings.html
+# The file is CONFIG_PROTECTED (default /etc): your edits survive package
+# upgrades.
+#
+# Minimal safe stub: upstream defaults (use_default_settings) plus the two
+# settings that matter for this deployment — the session secret and the
+# rate limiter.  The rest of the settings surface is tunable here (see the
+# docs and README.gentoo, installed next to this file's directory under
+# /usr/share/doc/).
+
+use_default_settings: true
+
+server:
+  # CHANGE ME — SearXNG refuses to start with the placeholder key below
+  # (safe-failure in init()).  Generate a real one with:
+  #
+  #     openssl rand -hex 32
+  #
+  secret_key: "ultrasecretkey"
+
+  # Rate limiter off: a personal instance behind nginx is limited on the
+  # nginx side (limit_req); enabling the limiter requires a valkey
+  # server, which this package does not pull in.
+  limiter: false
+
+  # Reverse-proxy surface (nginx on the same host — see README.gentoo):
+  #
+  # base_url: "https://search.example.org/"   # public URL of the instance
+  #                                           # (absolute links, favicon)
+  # image_proxy: true                         # serve result images through
+  #                                           # SearXNG — needed when the
+  #                                           # frontend is HTTPS
+  #
+  # Client IPs behind the proxy come from X-Forwarded-For/X-Real-IP when
+  # the peer is trusted: botdetection.trusted_proxies lives in
+  # /etc/searxng/limiter.toml (loopback is trusted by default; the file
+  # is read even with the limiter off — the middleware that resolves the
+  # client IP runs regardless).
