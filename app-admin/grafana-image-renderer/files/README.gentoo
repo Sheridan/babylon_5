@@ -1,0 +1,104 @@
+grafana-image-renderer on Gentoo
+================================
+
+grafana-image-renderer is a standalone service that renders Grafana
+panels and dashboards to PNG/PDF images through a headless
+Chromium/Chrome browser. Grafana uses it for alert screenshots: with
+[rendering] server_url configured, alert notifications carry the
+rendered panel image (imageURL in webhook payloads).
+
+This package installs the prebuilt static binary shipped with the
+upstream release (v5.12.15), a systemd unit, and a configuration stub
+with safe defaults. Nothing is compiled on the host.
+
+Layout
+------
+* /usr/bin/grafana-image-renderer - the service binary
+* /etc/grafana-image-renderer/config.yaml - configuration stub (0640,
+  group grafana-image-renderer, CONFIG_PROTECTED)
+* /usr/lib/systemd/system/grafana-image-renderer.service - unit file
+* /var/lib/grafana-image-renderer - writable HOME for the service user
+  (Chromium keeps its browser profile here)
+
+The service user and group (grafana-image-renderer) are provided by
+the acct-user/acct-group packages from this overlay.
+
+Configuration
+-------------
+The service has no --config flag: it reads config.yaml, config.yml, or
+config.json from its working directory. The unit pins the working
+directory to /etc/grafana-image-renderer, so the stub there is what
+the service uses. Configuration keys are dot-separated YAML paths
+(server.addr, browser.path, ...): every flag of
+`grafana-image-renderer server --help` maps to a config key, and the
+matching environment variables (SERVER_ADDR, BROWSER_PATH, ...) are
+also honoured. CLI flags take precedence over the config file.
+
+The stub ships safe defaults:
+
+    server:
+      addr: "127.0.0.1:8001"   # loopback only
+      auth-token: "-"          # default token (see Enabling below)
+    browser:
+      path: /usr/bin/google-chrome-stable
+
+Do not remove the loopback binding: the upstream default ":8081"
+listens on ALL interfaces. On managed hosts the real values are
+rendered into this file by the Ansible role; CONFIG_PROTECT keeps such
+edits across package upgrades.
+
+Verify the effective configuration by running, from
+/etc/grafana-image-renderer:
+
+    grafana-image-renderer print-config
+
+Enabling
+--------
+The package does not enable or start the service:
+
+    systemctl enable --now grafana-image-renderer
+
+Point Grafana at it (grafana.ini):
+
+    [rendering]
+    server_url = http://127.0.0.1:8001
+    # renderer_token defaults to "-", which matches the stub's
+    # server.auth-token — the stock pair works as-is. The render API
+    # is never unauthenticated: to harden, set the SAME non-default
+    # token in both places (Grafana refuses the default token in
+    # production when the RenderAuthJWT feature flag is enabled).
+
+Browser
+-------
+Rendering requires a headless browser; the package depends on
+www-client/google-chrome. The upstream default browser path "chromium"
+is not provided by that package, whose entry point is
+/usr/bin/google-chrome-stable — so the stub pins that path (the
+BROWSER_PATH environment variable works as well).
+
+Side finding: google-chrome hard-depends on net-print/cups; the print
+daemon is not needed for rendering and is not enabled by the merge
+(leaving it disabled is a host decision).
+
+Chrome sandbox: the renderer launches the browser with --no-sandbox by
+default (browser.sandbox defaults to false) — that is what lets the
+service render as a non-root user without user-namespace privileges.
+To run the browser WITH its own sandbox, set browser.sandbox: true (or
+BROWSER_SANDBOX=1); in that case the non-root service user needs
+unprivileged user namespaces (kernel.unprivileged_userns_clone=1),
+otherwise rendering fails.
+
+Health checking
+---------------
+The binary ships a healthcheck subcommand:
+
+    grafana-image-renderer healthcheck   # exit code reflects health
+
+The HTTP server also exposes /healthz for probes.
+
+Resources
+---------
+Upstream recommends 16 GiB RAM and 4 cores for heavy rendering work.
+Alert-panel screenshots (small viewports, rendered on demand) are
+light; hosts with less RAM can serve them, but large dashboard renders
+may exhaust memory — size the host for the actual rendering load.

@@ -1,0 +1,29 @@
+# grafana-image-renderer configuration stub.
+#
+# The service has no --config flag: it reads config.yaml/config.yml/
+# config.json from its working directory; the systemd unit pins
+# WorkingDirectory to this directory. The real values (listen address,
+# auth token, browser options) are rendered by the downstream managing
+# role — this stub keeps a safe default state. Verify the effective
+# configuration with `grafana-image-renderer print-config` run from
+# this directory.
+#
+# The upstream default ":8081" binds ALL interfaces; keep the listener
+# on loopback (the Grafana instance reaches the renderer locally).
+
+server:
+  # Listen address: loopback only.
+  addr: "127.0.0.1:8001"
+  # X-Auth-Token value required from render requests. "-" is the
+  # upstream default and matches Grafana's default [rendering]
+  # renderer_token, so the stock pair works as-is. The render API is
+  # never unauthenticated: to harden, set the SAME non-default token
+  # here and in Grafana's [rendering] renderer_token.
+  auth-token: "-"
+
+browser:
+  # Path to the headless browser binary. The package pulls in
+  # www-client/google-chrome, whose entry point is
+  # /usr/bin/google-chrome-stable; the upstream default "chromium" is
+  # not provided by it.
+  path: /usr/bin/google-chrome-stable

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+  <maintainer type="person">
+    <name>Maxim Gorlov</name>
+    <email>gorlov.maxim@gmail.com</email>
+  </maintainer>
+  <upstream>
+    <remote-id type="github">grafana/grafana-image-renderer</remote-id>
+  </upstream>
+  <longdescription>
+    grafana-image-renderer is a standalone service that renders Grafana
+    panels and dashboards to PNG/PDF images through a headless
+    Chromium/Chrome browser. Grafana uses it for alert screenshots: with
+    [rendering] server_url configured, alert notifications carry the
+    rendered panel image (imageURL in webhook payloads). This package
+    installs the prebuilt static binary from the upstream release, a
+    systemd unit, and a configuration stub with safe defaults (loopback
+    listener, authentication off, system google-chrome as the browser).
+  </longdescription>
+</pkgmetadata>

@@ -1,0 +1,24 @@
+[Unit]
+Description=Grafana image rendering service (PNG/PDF via headless Chromium)
+Documentation=https://github.com/grafana/grafana-image-renderer
+# At render time the service fetches panel URLs from the Grafana host
+# (which may be a hairpin through the public domain on managed hosts),
+# so start it after the network is up.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=grafana-image-renderer
+Group=grafana-image-renderer
+# The service has no --config flag: it reads config.yaml/config.yml/
+# config.json from its working directory. The unit pins it to the
+# configuration directory.
+WorkingDirectory=/etc/grafana-image-renderer
+# Chromium keeps its browser profile directory under HOME and needs it
+# writable.
+Environment=HOME=/var/lib/grafana-image-renderer
+ExecStart=/usr/bin/grafana-image-renderer server
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
