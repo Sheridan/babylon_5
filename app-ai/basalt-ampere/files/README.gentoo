@@ -55,8 +55,8 @@ Layout
   basalt-<slug>.json run config and whatever state the server keeps); owner
   basalt, 0750. Separate from app-ai/basalt's /var/lib/basalt: the pack and
   run-config formats of the fork and of app-ai/basalt were never compared
-  (the fork carries the same upstream base, 0.11.0, since the v0.11.0
-  sync), so the two trees never mix
+  (the fork carries base 0.12.0 since the v0.12.0 sync, app-ai/basalt
+  0.11.0), so the two trees never mix
 * /etc/basalt-ampere/<slug>/daemon.conf - BASALT_HOST/BASALT_PORT/
   BASALT_API_KEY of the instance (0640 root:basalt; the API key is generated
   at download time)
@@ -85,7 +85,7 @@ are independent, and one port is held by one running instance (the default
 8080; give another instance its BASALT_PORT in its daemon.conf - note that
 app-ai/basalt instances hold ports in their own tree, so a port free for one
 engine says nothing about the other). The fork's catalog (upstream base
-0.11.0) carries the published pack names of most models;
+0.12.0) carries the published pack names of most models;
 basalt-ampere-download-model reads them first and, for the entries the
 catalog leaves nameless (GLM-5.3-Flash), lists the repository's .basalt
 files through the Hugging Face hub API at run time (smallest first) -
@@ -123,7 +123,10 @@ The engine compiles the model architectures into the binary; the eleven USE
 flags carry the fork's model ids (the same list as app-ai/basalt: qwen4exp
 covers Qwen3.8-Flash-Next and Qwen4-35B-A3B, deepseek41 is DeepSeek-V4.1-
 Flash, and so on - the mapping is in metadata.xml). The overlay enables all
-of them by default; a pack of a model the build left out is rejected at load
+of them by default except qwen35moe (deprecated upstream since 0.12.0,
+successor Qwen4-35B-A3B/qwen4exp): the default build compiles ten
+architectures, and a host still serving a Qwen3.6-35B-A3B pack enables the
+flag explicitly. A pack of a model the build left out is rejected at load
 with upstream's own message naming the flags to rebuild with.
 
 Trim the set in /etc/portage/package.use to cut the build - DeepSeek is the
@@ -138,11 +141,11 @@ The fork adds native sm_86 kernels (FP16-MMA/cp.async paths instead of the
 hardware FP8/FP4/TMA fast paths of Ada/Blackwell), hybrid k8v4 paged KV
 streaming, an MTP expert LRU cache for small cards and trim commands - none
 of it is a build option. There are no peer-arch USE flags here: this
-package builds the single sm_86 main target (design D4; the fork's
-v0.11.0-ampere.4 release archives add a separate sm_80 build for
-A100/A30 - out of scope here). The ffmpeg flag pulls in
-media-video/ffmpeg for the video decode of chat attachments;
-the decode is dlopen'd at run time, so the build is unaffected either way.
+package builds the single sm_86 main target (design D4; the fork's release
+archives add a separate sm_80 build for A100/A30 - out of scope here). The
+ffmpeg flag pulls in media-video/ffmpeg for the video decode of chat
+attachments; the decode is dlopen'd at run time, so the build is unaffected
+either way.
 
 Building overrides
 ------------------

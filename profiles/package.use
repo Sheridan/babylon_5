@@ -28,9 +28,12 @@ app-admin/observer systemd
 # flag must stay on; an all-off set is rejected by the ebuild.
 app-ai/basalt qwen4exp deepseek41 qwen35 qwen35moe hy4flash inkling2 ernie55 gemma4 glm5next mistral5 museglimmer
 
-# The same model set for the Ampere fork (app-ai/basalt-ampere builds for
-# sm_86 only, no peer flags): the fork's releases compile every model too,
-# so all eleven are on by default here as well.  Trim with
-# `app-ai/basalt-ampere -deepseek41 ...`; an all-off set is rejected by the
-# ebuild.
-app-ai/basalt-ampere qwen4exp deepseek41 qwen35 qwen35moe hy4flash inkling2 ernie55 gemma4 glm5next mistral5 museglimmer
+# The model set for the Ampere fork (app-ai/basalt-ampere builds for
+# sm_86 only, no peer flags), minus qwen35moe: the fork deprecated that
+# architecture since 0.12.0 (successor Qwen4-35B-A3B/qwen4exp; upstream's
+# own default BASALT_MODELS=all drops it), so the default build compiles
+# ten architectures.  A host that still serves a Qwen3.6-35B-A3B pack
+# enables it explicitly (`app-ai/basalt-ampere qwen35moe`); trim the rest
+# with `app-ai/basalt-ampere -deepseek41 ...`; an all-off set is rejected
+# by the ebuild.
+app-ai/basalt-ampere qwen4exp deepseek41 qwen35 hy4flash inkling2 ernie55 gemma4 glm5next mistral5 museglimmer

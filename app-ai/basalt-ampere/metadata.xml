@@ -20,8 +20,8 @@
 		<flag name="qwen4exp">Compile the Qwen3.8-Flash-Next and Qwen4-35B-A3B architectures (upstream model id qwen4exp)</flag>
 		<flag name="deepseek41">Compile the DeepSeek-V4.1-Flash architecture (upstream model id deepseek41; the heaviest build)</flag>
 		<flag name="qwen35">Compile the Qwen3.8-27B architecture (upstream model id qwen35)</flag>
-		<flag name="qwen35moe">Compile the Qwen3.6-35B-A3B architecture (upstream model id qwen35moe)</flag>
-		<flag name="hy4flash">Compile the Hy4-flash architecture (upstream model id hy4flash)</flag>
+		<flag name="qwen35moe">Compile the Qwen3.6-35B-A3B architecture (upstream model id qwen35moe; deprecated upstream since 0.12.0, successor Qwen4-35B-A3B/qwen4exp; off by default in the overlay)</flag>
+		<flag name="hy4flash">Compile the Hy4-flash and Hy4.1-flash architectures (upstream model id hy4flash)</flag>
 		<flag name="inkling2">Compile the Inkling 2 Mini architecture (upstream model id inkling2)</flag>
 		<flag name="ernie55">Compile the ERNIE-5.5-Flash architecture (upstream model id ernie55)</flag>
 		<flag name="gemma4">Compile the Gemma 4 architecture (upstream model id gemma4)</flag>

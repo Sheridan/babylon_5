@@ -55,14 +55,16 @@ DEFAULT_BUILT = "/usr/lib/basalt-ampere/built-models"
 # The architecture id of every catalog model. Source: the "Architecture id"
 # row of docs/models/index.md (the catalog itself does not carry it); the
 # engine registry source that feeds that row is not part of the release tree.
-# Qwen3.8-Flash-Next and Qwen4-35B-A3B share qwen4exp; the three Gemma-4
-# entries share gemma4. Checked against the catalog's ids on every run.
+# Qwen3.8-Flash-Next and Qwen4-35B-A3B share qwen4exp; Hy4.1-flash and
+# Hy4-flash share hy4flash; the three Gemma-4 entries share gemma4. Checked
+# against the catalog's ids on every run.
 ARCH = {
 	"Qwen3.8-Flash-Next": "qwen4exp",
 	"DeepSeek-V4.1-Flash": "deepseek41",
 	"Qwen3.8-27B": "qwen35",
 	"Qwen4-35B-A3B": "qwen4exp",
 	"Qwen3.6-35B-A3B": "qwen35moe",
+	"Hy4.1-flash": "hy4flash",
 	"Hy4-flash": "hy4flash",
 	"Inkling-2-Mini": "inkling2",
 	"ERNIE-5.5-Flash": "ernie55",
