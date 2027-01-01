@@ -95,6 +95,25 @@ instance's BASALT_API_KEY. Installed:
 basalt-ampere-list-installed; details: basalt-ampere-models-inspect <id>;
 remove: basalt-ampere-rm-model <id> (it refuses a running instance).
 
+The catalog is the fork's own model set; the community publishes .basalt
+packs on Hugging Face beyond it - STQ quantizations (the fork's guides link
+some of them), abliterated, uncensored, Unbound and finetune repositories.
+basalt-ampere-list-available --live lists them next to the catalog (one
+search request: the top 100 repositories by downloads that carry .basalt
+files; BASE is the catalog model a repository carries, VARIANT its
+abliterated/uncensored/stq/unbound tokens), and --packs prints the pack
+file names under each row - the versions (quantizations, bpw tiers,
+revisions) are carried by the pack names themselves.
+basalt-ampere-download-model installs from any of them: <owner>/<name> (or
+the repository URL) as the target, the instance slug derived from the
+repository name, the BUILT gate on the architecture of the catalog model it
+carries (an unrecognized name warns and continues - the engine checks the
+pack at load time), the serving defaults (kv, context) from that model's
+catalog recommendation:
+
+    basalt-ampere-list-available --live --packs uncensored
+    basalt-ampere-download-model <owner>/<name> --pack F
+
 Without the service the engine runs directly, exactly as upstream's quick
 start does - `basalt-ampere serve --config FILE` for a config of your own,
 or `basalt-ampere serve MODEL.basalt` for a single pack; `basalt-ampere

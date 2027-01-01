@@ -34,6 +34,19 @@ Subcommands:
 	slug <id>           the instance id the model downloads as
 	repo <id>           the Hugging Face repository of the model (empty: none)
 	id <slug>           the catalog id a slug was derived from (reverse)
+	match <repo>        a hub repository (<owner>/<name> or URL): the catalog
+				model its name carries (base, "-" when none) and what
+				it downloads as, TAB-separated:
+				repo<TAB>base<TAB>arch<TAB>built<TAB>slug<TAB>variant
+				(variant: the abliterated/uncensored/stq/unbound tokens
+				of the name joined with "+", "-" when none)
+	hub [--names]       the Hugging Face search results (the models endpoint
+				with expand[]=siblings, JSON on stdin): one row per
+				repository that carries .basalt files, the catalog's
+				own repositories skipped, TAB-separated:
+				repo<TAB>slug<TAB>base<TAB>arch<TAB>built<TAB>packs<TAB>variant
+				(--names: the pack file names comma-joined in the
+				last field)
 
 An <id> is the catalog id ("Qwen4-35B-A3B"); a slug ("qwen4-35b-a3b") or a
 case/punctuation-insensitive form resolves to the same model. Exit 2 for an
@@ -136,6 +149,72 @@ def slug_of(model_id):
 	return re.sub(r"[-_. ]+", "-", model_id.lower())
 
 
+# The hub repositories (basalt-ampere-list-available --live, basalt-ampere-
+# download-model <owner>/<name>): the variant tokens of a repository name, in
+# the order they are listed; "uncensored" covers "OpenUncensored" as a
+# substring.
+VARIANT_TOKENS = ("uncensored", "abliterated", "stq", "unbound")
+
+
+def _norm(text):
+	"""The case/punctuation-insensitive form a repository name is matched in."""
+	return re.sub(r"[-_. ]+", "-", text.lower())
+
+
+def hub_repo(target):
+	"""The <owner>/<name> of a Hugging Face repository from an <owner>/<name>
+	or URL form (the host is dropped; a bare huggingface.co/... works too)."""
+	name = target
+	if "://" in name:
+		rest = name.split("://", 1)[1]
+		name = rest.split("/", 1)[1] if "/" in rest else rest
+	elif name.startswith("huggingface.co/"):
+		name = name[len("huggingface.co/"):]
+	return name.strip("/")
+
+
+def repo_base(models, repo):
+	"""The catalog id a repository name carries: the longest normalized id or
+	name of the catalog that is a substring of the repository name, "-" when
+	none (the engine checks the pack at load time for those)."""
+	needle_name = _norm(repo.rsplit("/", 1)[-1])
+	best, best_len = "-", 0
+	for model in models:
+		for key in (model.get("id", ""), model.get("name", "")):
+			needle = _norm(key)
+			if needle and needle in needle_name and len(needle) > best_len:
+				best, best_len = model["id"], len(needle)
+	return best
+
+
+def repo_slug(repo):
+	"""The instance id a repository downloads as: the owner dropped, a trailing
+	"-basalt" token dropped, the rest slugified like a catalog id (a catalog
+	model's own repository derives its catalog slug)."""
+	name = repo.rsplit("/", 1)[-1]
+	stripped = re.sub(r"[-_. ]basalt$", "", name, flags=re.IGNORECASE)
+	slug = re.sub(r"[-_. ]+", "-", stripped.lower()).strip("-")
+	if not slug:
+		slug = re.sub(r"[-_. ]+", "-", name.lower()).strip("-")
+	return slug
+
+
+def repo_variant(repo):
+	"""The variant tokens of a repository name (abliterated/uncensored/stq/
+	unbound), joined with "+", "-" when the name carries none."""
+	name = repo.rsplit("/", 1)[-1].lower()
+	found = [token for token in VARIANT_TOKENS if token in name]
+	return "+".join(found) or "-"
+
+
+def built_cell(arch, built):
+	"""The BUILT column of an architecture: "?" when the marker or the
+	architecture is unknown, else yes/no (the models column's rule)."""
+	if built is None or arch == "?":
+		return "?"
+	return "yes" if arch in built else "no"
+
+
 def packs_cell(model):
 	"""The PACKS column: the published count when the catalog carries names,
 	"-" when the field is absent (the fork's 0.10.0-base catalog does not)."""
@@ -198,9 +277,50 @@ def main(argv):
 			die("no catalog model matches '%s'" % wanted)
 		return 0
 
+	if command == "match":
+		if len(argv) < 2:
+			die("usage: basalt-catalog match <owner>/<name>|URL")
+		repo = hub_repo(argv[1])
+		if not repo or "/" not in repo:
+			die("'%s' is not a <owner>/<name> repository" % argv[1])
+		base = repo_base(models, repo)
+		arch = ARCH.get(base, "?")
+		print("\t".join((repo, base, arch, built_cell(arch, built),
+				     repo_slug(repo), repo_variant(repo))))
+		return 0
+
+	if command == "hub":
+		show_names = "--names" in argv[1:]
+		try:
+			entries = json.load(sys.stdin)
+		except ValueError:
+			die("the hub listing is unreadable (not JSON)")
+		if not isinstance(entries, list):
+			die("the hub listing is not a repository list")
+		# the catalog's own repositories are listed by `models` already
+		catalog_repos = {hub_repo(m["pack"]).lower() for m in models
+				if m.get("pack")}
+		for entry in entries:
+			repo = entry.get("id") or ""
+			if not repo or repo.lower() in catalog_repos:
+				continue
+			packs = [s.get("rfilename", "")
+				 for s in (entry.get("siblings") or [])
+				 if s.get("rfilename", "").endswith(".basalt")]
+			if not packs:
+				continue
+			base = repo_base(models, repo)
+			arch = ARCH.get(base, "?")
+			fields = [repo, repo_slug(repo), base, arch,
+				  built_cell(arch, built), str(len(packs)),
+				  repo_variant(repo)]
+			fields.append(",".join(packs) if show_names else "")
+			print("\t".join(fields))
+		return 0
+
 	if len(argv) < 2:
 		die("usage: basalt-catalog models [filter]|show <id>|packs <id>"
-		    "|arch <id>|slug <id>|repo <id>|id <slug>")
+		    "|arch <id>|slug <id>|repo <id>|id <slug>|match <repo>|hub")
 	model = resolve(models, argv[1])
 	slug = slug_of(model["id"])
 
@@ -260,7 +380,7 @@ def main(argv):
 		return 0
 
 	die("usage: basalt-catalog models [filter]|show <id>|packs <id>"
-	    "|arch <id>|slug <id>|repo <id>|id <slug>")
+	    "|arch <id>|slug <id>|repo <id>|id <slug>|match <repo>|hub")
 
 
 if __name__ == "__main__":

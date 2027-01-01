@@ -1,7 +1,8 @@
 #!/bin/bash
-# Install a catalog model as a basalt-ampere@<id> service instance: download the pack
-# from Hugging Face into the instance directory, write the run config the unit
-# starts from and prepare the env file the unit reads.
+# Install a catalog model or a Hugging Face pack repository as a
+# basalt-ampere@<slug> service instance: download the pack from Hugging Face
+# into the instance directory, write the run config the unit starts from and
+# prepare the env file the unit reads.
 set -euo pipefail
 
 usage() {
@@ -24,10 +25,19 @@ basalt-ampere-list-available shows what exists and what this build compiled in):
                                 instance)
 
 <id> is a catalog model id ("Qwen4-35B-A3B") or its slug ("qwen4-35b-a3b").
+
+A Hugging Face repository (<owner>/<name> or its URL) installs like a catalog
+model: the instance slug derives from the repository name (a trailing
+"-basalt" token dropped), the BUILT gate applies to the architecture of the
+catalog model the repository carries (an unrecognized name warns and
+continues - the engine checks the pack at load time), and the serving
+defaults (kv, context) come from the catalog's recommendation of that model
+when it matches. basalt-ampere-list-available --live shows the repositories.
+
 --pack picks one of the published pack files when a model has several; a
 model with a single pack needs no --pack. The pack names come from the
-catalog when it carries them; the fork's catalog (upstream base 0.10.0)
-carries none, so the tool lists the repository's .basalt files through the
+catalog when it carries them; a repository the catalog does not carry names
+for (and the fork's catalog when it carries none) is listed through the
 Hugging Face tree API at run time (smallest first).
 
 A model whose architecture this build left out (BUILT no) is refused BEFORE
@@ -103,32 +113,75 @@ service_user="${BASEALT_SERVICE_USER:-basalt}"
 
 # The catalog is the only thing that knows what exists, what this build
 # compiled and what the recommended serving defaults are; refuse a bad id, an
-# unbuilt architecture and a bad pack BEFORE creating any directory.
-record="$("${catalog}" show "${target}")" || exit $?
-field() { sed -n "s/^$1=//p" <<<"${record}"; }
-id="$(field id)"
-slug="$(field slug)"
-arch="$(field arch)"
-built="$(field built)"
-repo="$(field pack)"
-kv="$(field kv)"
-context="$(field context)"
+# unbuilt architecture and a bad pack BEFORE creating any directory. A target
+# with a slash (or a URL) is a Hugging Face repository (<owner>/<name>): the
+# match subcommand answers the catalog model it carries and what it downloads
+# as; a repository the catalog does not know installs like a catalog model,
+# the engine checking the pack at load time.
+hub_mode=0
+if [[ ${target} == */* || ${target} == http://* || ${target} == https://* ]]; then
+	hub_mode=1
+	target_asked="${target}"
+	if [[ ${target} == *://* ]]; then
+		target="${target#*://*/}"
+	fi
+	target="${target%/}"
+	[[ ${target} == */* && ${target} != */*/* ]] || {
+		echo "basalt-ampere-download-model: '${target_asked}' is not a <owner>/<name> repository" >&2
+		echo "  (expected <owner>/<name> or https://huggingface.co/<owner>/<name>)" >&2
+		exit 2
+	}
+	record="$( "${catalog}" match "${target}" )" || exit $?
+	IFS=$'\t' read -r id base arch built slug variant <<<"${record}"
+	repo="https://huggingface.co/${id}"
+	if [[ ${built} == no ]]; then
+		echo "basalt-ampere-download-model: '${id}' is not compiled into this build" >&2
+		echo "  (architecture ${arch} is not in the engine; downloading its pack" >&2
+		echo "  would be refused by the engine at load time too)" >&2
+		echo "  rebuild with the USE flag: app-ai/basalt-ampere ${arch} (package.use)" >&2
+		exit 1
+	fi
+	[[ ${built} == yes ]] || {
+		echo "basalt-ampere-download-model: warning: cannot tell whether the" >&2
+		echo "  architecture of '${id}' is compiled in (no catalog match);" >&2
+		echo "  continuing - the engine checks the pack at load time" >&2
+	}
+	# serving defaults: the catalog recommendation of the model the
+	# repository carries, when it matches one; the engine's defaults else
+	kv=""
+	context=""
+	if [[ ${base} != "-" ]]; then
+		base_record="$( "${catalog}" show "${base}" 2>/dev/null )" || base_record=""
+		kv="$(sed -n 's/^kv=//p' <<<"${base_record}")"
+		context="$(sed -n 's/^context=//p' <<<"${base_record}")"
+	fi
+else
+	record="$( "${catalog}" show "${target}" )" || exit $?
+	field() { sed -n "s/^$1=//p" <<<"${record}"; }
+	id="$(field id)"
+	slug="$(field slug)"
+	arch="$(field arch)"
+	built="$(field built)"
+	repo="$(field pack)"
+	kv="$(field kv)"
+	context="$(field context)"
 
-if [[ -z ${repo} ]]; then
-	echo "basalt-ampere-download-model: '${id}' has no published pack" >&2
-	echo "  (the catalog carries none; converting from GGUF: the upstream guide" >&2
-	echo "  $(field guide))" >&2
-	exit 2
-fi
+	if [[ -z ${repo} ]]; then
+		echo "basalt-ampere-download-model: '${id}' has no published pack" >&2
+		echo "  (the catalog carries none; converting from GGUF: the upstream guide" >&2
+		echo "  $(field guide))" >&2
+		exit 2
+	fi
 
-if [[ ${built} == no ]]; then
-	echo "basalt-ampere-download-model: '${id}' is not compiled into this build" >&2
-	echo "  (architecture ${arch} is not in the engine; downloading its pack" >&2
-	echo "  would be refused by the engine at load time too)" >&2
-	echo "  rebuild with the USE flag: app-ai/basalt-ampere ${arch} (package.use)" >&2
-	exit 1
+	if [[ ${built} == no ]]; then
+		echo "basalt-ampere-download-model: '${id}' is not compiled into this build" >&2
+		echo "  (architecture ${arch} is not in the engine; downloading its pack" >&2
+		echo "  would be refused by the engine at load time too)" >&2
+		echo "  rebuild with the USE flag: app-ai/basalt-ampere ${arch} (package.use)" >&2
+		exit 1
+	fi
+	[[ ${built} == yes ]] || echo "basalt-ampere-download-model: warning: cannot tell whether ${arch} is compiled in (no built marker entry); continuing" >&2
 fi
-[[ ${built} == yes ]] || echo "basalt-ampere-download-model: warning: cannot tell whether ${arch} is compiled in (no built marker entry); continuing" >&2
 
 # The env file may already carry a token the operator set for a gated repo;
 # the file wins over the caller's environment (the strata/maya priority: the
@@ -224,7 +277,11 @@ fi
 if [[ ${resume} == 1 ]]; then
 	echo "resuming the interrupted download of ${id} into ${dir}"
 elif [[ ${yes} != 1 ]]; then
-	echo "model:   ${id} (${arch}, ${built/yes/compiled in})"
+	if [[ ${hub_mode} == 1 ]]; then
+		echo "model:   ${id} (base: ${base}, arch: ${arch}, variant: ${variant}, built: ${built})"
+	else
+		echo "model:   ${id} (${arch}, ${built/yes/compiled in})"
+	fi
 	echo "pack:    ${pack}"
 	echo "repo:    ${repo}"
 	echo "into:    ${dir}"
