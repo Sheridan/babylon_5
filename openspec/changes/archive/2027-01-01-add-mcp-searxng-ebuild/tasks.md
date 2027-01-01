@@ -1,0 +1,25 @@
+# Tasks
+
+## 1. Подготовка: probe апстрима (ветка WRITE)
+
+- [x] 1.1 Probe production-замыкания вне portage (материал разведки — `/tmp/opencode/mcp-searxng-probe`): tag-тарбол `v2.16.0` + npm-тарбол в свежий probe-каталог, `npm ci --omit=dev --ignore-scripts` с `npm_config_cache` внутри probe-каталога по `package-lock.json` апстрима. Проверка: установлено 104 пакета (design Context); в `node_modules` присутствуют `express`, `zod`, `undici`, `@modelcontextprotocol/core`, `@modelcontextprotocol/server`; `typescript`, `tsx`, `eslint`, `supertest` отсутствуют. Провал — изложить пользователю, ebuild не писать (SKILL add-package §9)
+- [x] 1.2 Probe раскладки установки и запуска: симуляция `/usr/lib/mcp-searxng` (`dist/` из npm-тарбола + `node_modules/` + `package.json` в одном каталоге), запуск `node dist/cli.js --version` и `--help` без `SEARXNG_URL`; опционально — stdio-handshake (`initialize`-запрос через stdin). Проверка: `--version` выводит `2.16.0`, `--help` работает без обязательной env-переменной; хост не затрагивается
+
+## 2. Пакет в оверлее
+
+- [x] 2.1 Написать `app-admin/mcp-searxng/mcp-searxng-2.16.0.ebuild` по design.md (D1–D9): EAPI 8; `SRC_URI` — npm-тарбол приложения + tag-тарбол `v${PV}` (источник `package-lock.json`, переименовать через `->`); `LICENSE="MIT"`, `SLOT="0"`, `KEYWORDS="~amd64 ~arm64"`, `RESTRICT="test"` с комментар-обоснованием (D7, стиль mcp-gentoo); `RDEPEND`/`BDEPEND` `>=net-libs/nodejs-24` (D5); `src_compile` — `npm ci --omit=dev --ignore-scripts` с `npm_config_cache="${T}/npm-cache"` (D4); `src_install` — раскладка `/usr/lib/mcp-searxng/{dist,package.json,package-lock.json,node_modules}` + wrapper `/usr/bin/mcp-searxng` (D3) + `dodoc` README.gentoo и LICENSE; английские комментарии по конвенциям (D9). Проверка: `ebuild … clean manifest` rc 0; Manifest содержит EBUILD + 2 DIST-записи
+- [x] 2.2 Создать `app-admin/mcp-searxng/metadata.xml`: maintainer по конвенции оверлея, `<remote-id type="github">ihor-sokoliuk/mcp-searxng</remote-id>`. Проверка: `xmllint --noout` проходит
+- [x] 2.3 Написать `app-admin/mcp-searxng/files/README.gentoo` (на английском, по прецеденту gpu-unlock/strata/searxng): назначение пакета (MCP-сервер приватного поиска через SearXNG, stdio-транспорт); обязательная `SEARXNG_URL`; **пример конфиг-записи MCP-клиента** с `SEARXNG_URL=http://127.0.0.1:8888` (оверлейный `net-misc/searxng`); guidance интеграции (design D8): `search.formats` c `json` в настройках инстанса для полного JSON-пути либо `SEARXNG_HTML_FALLBACK=true` для html-only; указатель на `CONFIGURATION.md` апстрима; упоминание env-поверхности без `/etc`-конфига пакета. Проверка: содержимое покрывает сценарии спека «Конфигурационная поверхность» (пример конфига, оба пути интеграции, обязательная env-переменная)
+- [x] 2.4 Актуализировать `README.md`: строка `app-admin/mcp-searxng` в таблицу состава (алфавитный порядок внутри `app-admin`: grafana-image-renderer, mcp-gentoo, mcp-searxng, observer; описание — MCP-сервер приватного веб-поиска через SearXNG; репозиторий — `ihor-sokoliuk/mcp-searxng`). Проверка: таблица согласована с фактическим составом (`ls -d */*/`)
+
+## 3. Проверка валидности (build-package, no-merge)
+
+- [x] 3.1 Лестница проверки: digest Manifest'а (выполнен в 2.1), `sudo pkgcheck scan app-admin/mcp-searxng`. Проверка: rc 0; findings — только by-design/preexisting (как есть, в отчёт)
+- [x] 3.2 Сборка binpkg: `emerge --color=n --pretend --buildpkgonly app-admin/mcp-searxng`, затем фактическая сборка (`sudo emerge --color=n --buildpkgonly app-admin/mcp-searxng`). Примечание: сборка требует сети — `npm ci` тянет замыкание (~7MB, 104 пакета); оператор уведомлён на разведке. Проверка: rc 0, binpkg `app-admin/mcp-searxng-2.16.0.tbz2` в PKGDIR; VDB хоста не изменён (no-merge доктрина); merge не выполнялся
+- [x] 3.3 Инспекция binpkg против требований спека `mcp-searxng-packaging`: `tar tjf`/распаковка в `/tmp/opencode/binpkg-inspect/`. Проверка: присутствуют `/usr/lib/mcp-searxng/dist/cli.js`, `package.json`, `package-lock.json`, `node_modules/` с `express`/`zod`/`undici`/`@modelcontextprotocol/*` и без `typescript`/`tsx`/`eslint`; wrapper `/usr/bin/mcp-searxng`; README.gentoo + LICENSE в `/usr/share/doc/${PF}/`; systemd-юнитов и файлов в `/etc` нет; временный каталог инспекции убран
+- [x] 3.4 Проверка дерева зависимостей: `emerge --color=n --pretend app-admin/mcp-searxng`. Проверка: в транзакции `app-admin/mcp-searxng-2.16.0` из `babylon_5` и `net-libs/nodejs` (>=24) из `::gentoo`; разрешается без ошибок (требование спека «Пакет доступен из оверлея»)
+
+## Workflow follow-up
+
+- Установка на хост и настройка MCP-клиентов (пример конфига из README.gentoo, `SEARXNG_URL` инстанса) — решение оператора; на этом хосте merge не выполняется (доктрина no-merge). Конфигурация searxng-инстанса (`search.formats: json`) — деплой-решение другого проекта, вне scope этого change'а
+- По завершении задач 1–3 — ревью change владельцем; после одобрения заархивировать (`openspec archive add-mcp-searxng-ebuild`) с синком спеки `mcp-searxng-packaging` в основные; lifecycle-хук `commit-and-push` выполнит commit+push архива и спек
