@@ -1,0 +1,80 @@
+mcp-searxng on Gentoo
+=====================
+
+mcp-searxng is an MCP (Model Context Protocol) server for private web
+search through a SearXNG instance.  It gives any MCP client (Claude,
+Cursor, and others) tools for web search, query suggestions, URL
+reading and instance info — all backed by a self-hosted metasearch
+engine such as this overlay's net-misc/searxng — so search queries
+never reach public search APIs.
+
+The server is a stdio process: one instance runs under each MCP client
+and terminates with it.  There is no systemd unit, no service user and
+no package configuration in /etc — configuration is entirely through
+environment variables in the client config (upstream reference:
+CONFIGURATION.md,
+https://github.com/ihor-sokoliuk/mcp-searxng/blob/main/CONFIGURATION.md).
+
+Layout
+------
+* /usr/lib/mcp-searxng/ - the application tree: dist/ (the upstream-
+  built app), package.json, package-lock.json and node_modules/ (the
+  runtime closure, installed by npm ci strictly per the upstream
+  lockfile)
+* /usr/bin/mcp-searxng - wrapper: exec node
+  /usr/lib/mcp-searxng/dist/cli.js
+
+Required: SEARXNG_URL
+---------------------
+SEARXNG_URL is the only required environment variable — the base URL
+of your SearXNG instance.  Without it the server exits with a
+configuration message.  Every other variable is optional; the complete
+reference is CONFIGURATION.md upstream (see above).
+
+MCP client configuration
+------------------------
+Example entry (mcpServers-style client config) pointing at this
+overlay's net-misc/searxng, which listens on http://127.0.0.1:8888
+by default:
+
+  {
+    "mcpServers": {
+      "searxng": {
+        "command": "mcp-searxng",
+        "env": {
+          "SEARXNG_URL": "http://127.0.0.1:8888"
+        }
+      }
+    }
+  }
+
+Integration with net-misc/searxng
+---------------------------------
+mcp-searxng uses the SearXNG JSON API (/search?format=json) as its
+primary search path; SearXNG serves it only when json is listed in
+search.formats.  Two supported configurations:
+
+1. Full JSON path (recommended): keep json in the instance's
+   search.formats — a deployment decision, set in the instance
+   settings (the net-misc/searxng package ships a CONFIG_PROTECTED
+   stub at /etc/searxng/settings.yml):
+
+     search:
+       formats:
+         - html
+         - json
+
+2. HTML-only instance: set SEARXNG_HTML_FALLBACK=true in the client
+   env — denied or non-JSON responses are retried without format=json
+   and parsed best-effort (title, URL, snippet only):
+
+     "env": {
+       "SEARXNG_URL": "http://127.0.0.1:8888",
+       "SEARXNG_HTML_FALLBACK": "true"
+     }
+
+Tools
+-----
+The server registers (upstream names): searxng_web_search,
+searxng_search_suggestions, searxng_instance_info, web_url_read,
+reverse_image_search.

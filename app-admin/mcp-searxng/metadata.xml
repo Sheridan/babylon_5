@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>gorlov.maxim@gmail.com</email>
+		<name>Горлов Максим</name>
+	</maintainer>
+	<longdescription>
+		mcp-searxng is an MCP (Model Context Protocol) server for private
+		web search through a SearXNG instance: it gives MCP clients search,
+		suggestions, URL reading and instance-info tools backed by a
+		self-hosted metasearch engine, so queries never reach public
+		search APIs. The server runs as a stdio process under its MCP
+		client; the only required setting is the SEARXNG_URL environment
+		variable.
+	</longdescription>
+	<upstream>
+		<remote-id type="github">ihor-sokoliuk/mcp-searxng</remote-id>
+	</upstream>
+</pkgmetadata>
