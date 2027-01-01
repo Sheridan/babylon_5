@@ -14,6 +14,9 @@
 		client; the only required setting is the SEARXNG_URL environment
 		variable.
 	</longdescription>
+	<use>
+		<flag name="http">Run the HTTP transport as a systemd service (dedicated mcp-searxng user, /etc/mcp-searxng/mcp-searxng.conf, loopback default); off by default — the default build is the stdio server only</flag>
+	</use>
 	<upstream>
 		<remote-id type="github">ihor-sokoliuk/mcp-searxng</remote-id>
 	</upstream>

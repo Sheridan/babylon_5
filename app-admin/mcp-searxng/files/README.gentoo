@@ -8,12 +8,13 @@ reading and instance info — all backed by a self-hosted metasearch
 engine such as this overlay's net-misc/searxng — so search queries
 never reach public search APIs.
 
-The server is a stdio process: one instance runs under each MCP client
-and terminates with it.  There is no systemd unit, no service user and
-no package configuration in /etc — configuration is entirely through
+By default the server is a stdio process: one instance runs under each
+MCP client and terminates with it, configuration is entirely through
 environment variables in the client config (upstream reference:
 CONFIGURATION.md,
 https://github.com/ihor-sokoliuk/mcp-searxng/blob/main/CONFIGURATION.md).
+With USE=http the package additionally installs the HTTP transport as a
+systemd service — see "HTTP mode (USE=http)" below.
 
 Layout
 ------
@@ -27,9 +28,10 @@ Layout
 Required: SEARXNG_URL
 ---------------------
 SEARXNG_URL is the only required environment variable — the base URL
-of your SearXNG instance.  Without it the server exits with a
-configuration message.  Every other variable is optional; the complete
-reference is CONFIGURATION.md upstream (see above).
+of your SearXNG instance.  Without it the server starts in a degraded
+mode: search tools report a configuration error («SEARXNG_URL not
+set») instead of returning results.  Every other variable is optional;
+the complete reference is CONFIGURATION.md upstream (see above).
 
 MCP client configuration
 ------------------------
@@ -72,6 +74,58 @@ search.formats.  Two supported configurations:
        "SEARXNG_URL": "http://127.0.0.1:8888",
        "SEARXNG_HTML_FALLBACK": "true"
      }
+
+HTTP mode (USE=http)
+--------------------
+By default the package installs only the stdio server.  With USE=http it
+additionally installs the HTTP transport as a system service: a systemd
+unit running the same wrapper under a dedicated mcp-searxng user, an
+EnvironmentFile configuration stub and the acct-user/acct-group pair.
+
+  emerge --ask app-admin/mcp-searxng http
+
+The unit is not enabled automatically — start it with:
+
+  systemctl enable --now mcp-searxng
+
+Configuration: /etc/mcp-searxng/mcp-searxng.conf — systemd
+EnvironmentFile format (KEY=VALUE), 0600 root:root, CONFIG_PROTECTED
+(edits survive upgrades).  Safe defaults:
+
+  SEARXNG_URL=http://127.0.0.1:8888   this overlay's net-misc/searxng
+  MCP_HTTP_PORT=8800                  free port (8888 searxng,
+                                      8001 grafana-image-renderer)
+  MCP_HTTP_HOST=127.0.0.1             loopback-only bind
+
+The service listens on loopback only by default.  MCP clients connect to
+http://127.0.0.1:8800/mcp (Streamable HTTP); health check:
+http://127.0.0.1:8800/health (JSON: status, server, version, transport).
+If SEARXNG_URL is removed from the configuration the service starts in a
+degraded mode: search tools report a configuration error («SEARXNG_URL
+not set») instead of returning results.
+
+Network access (optional): set MCP_HTTP_HOST to the target interface
+(e.g. 0.0.0.0), enable MCP_HTTP_HARDEN=true and set MCP_HTTP_AUTH_TOKEN
+to a bearer token — hardening refuses to start without its companion
+settings (token, allowed origins), so an open API never comes up.
+Generate a token with:
+
+    openssl rand -hex 32
+
+The token is a credential: the config file is 0600 root:root for that
+reason (only systemd reads it, as root, before dropping privileges).
+MCP_HTTP_ALLOWED_ORIGINS / MCP_HTTP_ALLOWED_HOSTS are comma-separated
+literal allowlists; MCP_HTTP_TRUST_PROXY is for a trusted reverse proxy.
+Full surface: docs/http-server.md and CONFIGURATION.md upstream.
+
+OAuth (MCP_HTTP_AUTH_MODE=oauth) requires an external authorization
+server and is not packaged — a deployment decision; see docs/http-server.md
+upstream.
+
+Coexistence with stdio: the two modes are the same artifact in different
+processes (stdio clients spawn the wrapper themselves; the service is the
+unit with its own EnvironmentFile).  Do not set MCP_HTTP_PORT in a stdio
+client's environment — it would switch that process to HTTP mode.
 
 Tools
 -----

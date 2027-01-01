@@ -32,7 +32,7 @@ sync-uri = https://github.com/Sheridan/babylon_5
 | app-ai/strata-engine-q4-lite | движок q4_lite Strata под форму Qwen4-35B-A3B | [Niko1221/Strata](https://github.com/Niko1221/Strata) |
 | app-admin/grafana-image-renderer | standalone-сервис рендеринга панелей/дашбордов Grafana в PNG/PDF через headless Chromium (скриншоты алертов) | [grafana/grafana-image-renderer](https://github.com/grafana/grafana-image-renderer) |
 | app-admin/mcp-gentoo\* | MCP-сервер для управления пакетами Gentoo | [Sheridan/mcp-gentoo](https://github.com/Sheridan/mcp-gentoo) |
-| app-admin/mcp-searxng | MCP-сервер приватного веб-поиска через SearXNG | [ihor-sokoliuk/mcp-searxng](https://github.com/ihor-sokoliuk/mcp-searxng) |
+| app-admin/mcp-searxng | MCP-сервер приватного веб-поиска через SearXNG (stdio или HTTP-сервис под USE `http`) | [ihor-sokoliuk/mcp-searxng](https://github.com/ihor-sokoliuk/mcp-searxng) |
 | app-admin/observer\* | шаблонный маршрутизатор событий многие-ко-многим с доставкой в Telegram | [Sheridan/observer](https://github.com/Sheridan/observer) |
 | app-portage/aimerge\* | AI-обёртка над emerge для Gentoo (версия пинится к sys-apps/portage) | [Sheridan/aimerge](https://github.com/Sheridan/aimerge) |
 | dev-python/curl-cffi | Python-биндинги для curl-impersonate (зависимость net-misc/searxng) | [lexiforest/curl_cffi](https://github.com/lexiforest/curl_cffi) |
@@ -49,7 +49,7 @@ sync-uri = https://github.com/Sheridan/babylon_5
 | sys-kernel/gpu-unlock | out-of-tree модуль ядра: снимает кап скорости tensor cores на GeForce RTX 20/30/40 (initramfs, до загрузки драйвера NVIDIA) | [Zagitta/gpu-unlock](https://github.com/Zagitta/gpu-unlock) |
 | sys-libs/cpptoolslib | простые утилиты: строки, сеть, файловая система | [Sheridan/cpptoolslib](https://github.com/Sheridan/cpptoolslib) |
 | sys-libs/loggerlib | простая библиотека логирования | [Sheridan/loggerlib](https://github.com/Sheridan/loggerlib) |
-| acct-user, acct-group | сервисные пользователи и группы для basalt, grafana-image-renderer, maya, observer, searxng, strata | — |
+| acct-user, acct-group | сервисные пользователи и группы для basalt, grafana-image-renderer, mcp-searxng, maya, observer, searxng, strata | — |
 
 USE-флаги оверлея — `profiles/use.local.desc`; собственный eclass —
 `eclass/strata-engine.eclass`.

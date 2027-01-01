@@ -3,6 +3,8 @@
 
 EAPI=8
 
+inherit systemd
+
 DESCRIPTION="MCP server for private web search via SearXNG"
 HOMEPAGE="https://github.com/ihor-sokoliuk/mcp-searxng"
 
@@ -27,6 +29,12 @@ LICENSE="MIT"
 SLOT="0"
 KEYWORDS="~amd64 ~arm64"
 
+# HTTP transport as a service (opt-in daemon): with the flag the package
+# installs a systemd unit, the /etc config stub and the acct pair. Off by
+# default (the overlay sets no default in profiles/package.use): the
+# default build stays the stdio server of the MCP client.
+IUSE="http"
+
 # No test phase by design: the upstream suite is unit tests through
 # tsx/c8 (dev-dependencies, not packaged) and e2e tests against a live
 # SearXNG instance (impossible inside the build sandbox).
@@ -39,7 +47,18 @@ RESTRICT="test network-sandbox"
 # node is needed both at build time (npm ci installs the runtime
 # closure) and at runtime. The upstream engines contract is node >=22;
 # the minimum available in ::gentoo is 24 (no 22).
-RDEPEND=">=net-libs/nodejs-24"
+#
+# The acct pair gates the HTTP service mode (USE=http): the unit runs as
+# the dedicated user. It also lands in BDEPEND via ${RDEPEND} —
+# src_install's fowners must resolve the user and group at build time
+# (overlay invariant, searxng precedent).
+RDEPEND="
+	>=net-libs/nodejs-24
+	http? (
+		acct-user/mcp-searxng
+		acct-group/mcp-searxng
+	)
+"
 BDEPEND="${RDEPEND}"
 
 src_unpack() {
@@ -87,8 +106,48 @@ exec node ${EPREFIX}/usr/lib/mcp-searxng/dist/cli.js "\$@"
 EOF
 	dobin "${T}"/mcp-searxng
 
-	# No systemd unit and no service user: the server is a stdio process
-	# living under its MCP client (one per client); configuration is
-	# env-only (SEARXNG_URL), there is no /etc surface.
+	# Default build: no systemd unit, no service user, no /etc surface —
+	# the server is a stdio process living under its MCP client (one per
+	# client); configuration is env-only (SEARXNG_URL).
+	#
+	# USE=http additionally installs the HTTP transport as a service:
+	# unit + EnvironmentFile config + the acct pair (RDEPEND/BDEPEND
+	# above) + its home directory.
+	if use http; then
+		systemd_dounit "${FILESDIR}/mcp-searxng.service"
+
+		# Config stub under /etc (CONFIG_PROTECTED via the default /etc):
+		# 0600 root:root — only systemd reads it (as root, before dropping
+		# privileges), and it may hold the bearer token credential.
+		insinto /etc/mcp-searxng
+		insopts -m0600
+		doins "${FILESDIR}"/mcp-searxng.conf
+
+		# Home for the service user.
+		keepdir /var/lib/mcp-searxng
+		fowners mcp-searxng:mcp-searxng /var/lib/mcp-searxng
+	fi
+
 	dodoc "${FILESDIR}"/README.gentoo LICENSE
+}
+
+pkg_postinst() {
+	if use http; then
+		elog "HTTP service configuration: ${EPREFIX}/etc/mcp-searxng/mcp-searxng.conf"
+		elog "(safe defaults: loopback-only listener 127.0.0.1:8800,"
+		elog "SEARXNG_URL pointing at this overlay's net-misc/searxng;"
+		elog "CONFIG_PROTECTED — edits survive upgrades)."
+		elog ""
+		elog "The service is not enabled: systemctl enable --now mcp-searxng"
+		elog "starts it. Client endpoint: http://127.0.0.1:8800/mcp"
+		elog "(health check: http://127.0.0.1:8800/health)."
+		elog ""
+		elog "For network access, set MCP_HTTP_HOST to the target interface"
+		elog "and enable hardening with a bearer token — hardening without"
+		elog "its companion settings refuses to start:"
+		elog ""
+		elog "    openssl rand -hex 32   # MCP_HTTP_AUTH_TOKEN"
+		elog ""
+		elog "Full surface: /usr/share/doc/${PF}/README.gentoo"
+	fi
 }

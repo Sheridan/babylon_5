@@ -1,0 +1,26 @@
+[Unit]
+Description=MCP server for private web search via SearXNG (HTTP transport)
+Documentation=https://github.com/ihor-sokoliuk/mcp-searxng
+# The server makes outbound requests to the SearXNG instance (SEARXNG_URL),
+# and the administrator may bind a non-loopback interface at their choice —
+# start it after the network is up (searxng/grafana-image-renderer/
+# mcp-gentoo precedent).
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=mcp-searxng
+Group=mcp-searxng
+# The wrapper execs the upstream CLI; the transport is selected by the
+# environment, so the unit only pins the configuration source. The
+# EnvironmentFile is strict (no '-' prefix): a missing config file must be
+# a visible unit failure, not a silent start without SEARXNG_URL.
+EnvironmentFile=/etc/mcp-searxng/mcp-searxng.conf
+ExecStart=/usr/bin/mcp-searxng
+Restart=on-failure
+RestartSec=5
+
+[Install]
+# Not enabled automatically (overlay convention): the operator starts it
+# explicitly — systemctl enable --now mcp-searxng.
+WantedBy=multi-user.target

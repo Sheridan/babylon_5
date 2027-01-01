@@ -36,6 +36,7 @@ app-ai/basalt-ampere:glm5next - Compile the GLM-5.3-Flash architecture (upstream
 app-ai/basalt-ampere:mistral5 - Compile the Mistral 5 Nano architecture (upstream model id mistral5)
 app-ai/basalt-ampere:museglimmer - Compile the Muse Glimmer 1.5 architecture (upstream model id museglimmer)
 app-ai/basalt-ampere:ffmpeg - Pull in media-video/ffmpeg for the runtime video decode of chat attachments (the decode is dlopen'd at run time; the build is unaffected)
+app-admin/mcp-searxng:http - Run the HTTP transport as a systemd service (dedicated mcp-searxng user, /etc/mcp-searxng/mcp-searxng.conf, loopback default); off by default — the default build is the stdio server only
 net-misc/searxng:gunicorn - Serve the WSGI application with www-servers/gunicorn (gthread workers); exactly one of gunicorn/uwsgi, the overlay defaults to gunicorn
 net-misc/searxng:uwsgi - Serve the WSGI application with www-servers/uwsgi; exactly one of gunicorn/uwsgi, the overlay defaults to gunicorn
 sys-kernel/gpu-unlock:firmware - Download the pinned NVIDIA 610.43.03 driver inputs and generate the firmware assets the module loads
